@@ -1,0 +1,33 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+body { @apply bg-white text-slate-800 font-sans antialiased; overflow-x: clip; }
+
+.bg-grid {
+  background-image:
+    linear-gradient(to right, rgb(99 102 241 / 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(99 102 241 / 0.07) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 40%, transparent 100%);
+}
+
+.reveal { opacity: 0; transform: translateY(24px); transition: opacity .7s ease, transform .7s ease; }
+.reveal.is-visible { opacity: 1; transform: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+  .reveal { opacity: 1; transform: none; }
+}
+
+/* ---- komponen tambahan Awanesia ---- */
+@layer components {
+  .input { @apply h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-base text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 sm:text-sm; }
+  .label { @apply mb-1.5 block text-sm font-semibold text-slate-700; }
+  .table-base { @apply w-full min-w-[640px] text-sm; }
+  .table-base th { @apply border-b border-slate-200 py-3 pr-4 text-left font-semibold text-slate-500; }
+  .table-base td { @apply border-b border-slate-100 py-3.5 pr-4 align-middle text-slate-700; }
+  .table-base tr:last-child td { @apply border-0; }
+}
