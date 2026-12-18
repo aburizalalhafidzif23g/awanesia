@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { MessageCircle, X, Send, Headphones } from 'lucide-react'
 import { usePage } from '@inertiajs/react'
 import { formatRupiah } from '@/lib/format'
@@ -20,7 +21,8 @@ function replyFor(text, plan) {
   return 'Terima kasih, pesanmu sudah diterima. Untuk respon lebih cepat, klik tombol "Chat via WhatsApp Admin" di bawah ya.'
 }
 
-export default function ChatWidget({ plan = null, billing = 'monthly' }) {
+// compact = tombol bulat ikon saja (halaman aplikasi); default = tombol lengkap (landing).
+export default function ChatWidget({ plan = null, billing = 'monthly', compact = false }) {
   const { app } = usePage().props
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
@@ -68,11 +70,13 @@ export default function ChatWidget({ plan = null, billing = 'monthly' }) {
     : `Halo Admin ${app.brand}, saya ingin bertanya tentang paket hosting.`
   const waLink = `https://wa.me/${app.whatsapp}?text=${encodeURIComponent(waText)}`
 
-  return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end sm:bottom-6 sm:right-6">
+  // Portal ke <body> supaya posisi fixed tidak terpengaruh transform/animasi parent.
+  // z-40: di atas konten & topbar, tetap di bawah Modal (z-50).
+  return createPortal(
+    <div className="pointer-events-none fixed bottom-5 right-5 z-40 flex flex-col items-end">
       {mounted && (
         <div
-          className={`mb-4 flex h-[min(560px,calc(100vh-7rem))] w-[calc(100vw-2rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 sm:w-96 ${open ? 'animate-pop-in' : 'pointer-events-none animate-pop-out'}`}
+          className={`mb-4 flex h-[min(560px,calc(100dvh-7rem))] w-[calc(100vw-2.5rem)] origin-bottom-right flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl shadow-slate-900/20 sm:w-96 ${open ? 'pointer-events-auto animate-pop-in' : 'animate-pop-out'}`}
         >
           <div className="flex items-center gap-3 bg-gradient-to-r from-indigo-600 to-blue-500 px-5 py-4 text-white">
             <div className="relative">
@@ -151,28 +155,37 @@ export default function ChatWidget({ plan = null, billing = 'monthly' }) {
 
       <button
         onClick={() => setOpen((o) => !o)}
-        className="group flex items-center gap-3 rounded-full bg-indigo-600 py-2.5 pl-2.5 pr-5 text-white shadow-2xl shadow-indigo-600/40 transition hover:-translate-y-1 hover:bg-indigo-700"
+        className={`group pointer-events-auto relative flex items-center rounded-full bg-indigo-600 text-white shadow-2xl shadow-indigo-600/40 transition hover:-translate-y-1 hover:bg-indigo-700 ${compact ? 'h-14 w-14 justify-center' : 'gap-3 py-2.5 pl-2.5 pr-5'}`}
         aria-label={open ? 'Tutup chat admin' : 'Buka chat admin'}
       >
-        <span className="relative grid h-10 w-10 place-items-center rounded-full bg-white/15">
+        <span className={`grid place-items-center rounded-full ${compact ? 'absolute inset-0' : 'relative h-10 w-10 bg-white/15'}`}>
           <span className={`absolute transition duration-300 ${open ? 'rotate-90 scale-0 opacity-0' : 'rotate-0 scale-100 opacity-100'}`}>
             <MessageCircle className="h-5 w-5" />
           </span>
           <span className={`absolute transition duration-300 ${open ? 'rotate-0 scale-100 opacity-100' : '-rotate-90 scale-0 opacity-0'}`}>
             <X className="h-5 w-5" />
           </span>
-          <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5">
+          <span className={`absolute flex h-3.5 w-3.5 ${compact ? 'right-0 top-0' : '-right-0.5 -top-0.5'}`}>
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
             <span className="relative inline-flex h-3.5 w-3.5 rounded-full bg-emerald-400 ring-2 ring-indigo-600" />
           </span>
         </span>
-        <span className="text-left leading-tight">
-          <span className="block text-sm font-bold">Chat Admin</span>
-          <span className="flex items-center gap-1 text-[11px] text-indigo-100">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Admin Online
+        {compact ? (
+          !open && (
+            <span className="pointer-events-none absolute right-full mr-3 whitespace-nowrap rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+              Chat Admin
+            </span>
+          )
+        ) : (
+          <span className="text-left leading-tight">
+            <span className="block text-sm font-bold">Chat Admin</span>
+            <span className="flex items-center gap-1 text-[11px] text-indigo-100">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" /> Admin Online
+            </span>
           </span>
-        </span>
+        )}
       </button>
-    </div>
+    </div>,
+    document.body,
   )
 }

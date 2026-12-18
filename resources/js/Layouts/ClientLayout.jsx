@@ -1,7 +1,6 @@
 import { Head, usePage } from '@inertiajs/react'
 import { LayoutDashboard, Receipt, UserRound, PlusCircle, ShieldCheck } from 'lucide-react'
 import AppShell from '@/Components/AppShell'
-import ChatWidget from '@/Components/ChatWidget'
 
 export default function ClientLayout({ title, heading, subtitle, actions, children }) {
     const { auth } = usePage().props
@@ -26,7 +25,6 @@ export default function ClientLayout({ title, heading, subtitle, actions, childr
                 </div>
             )}
             {children}
-            <ChatWidget />
         </AppShell>
     )
 }
