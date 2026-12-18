@@ -14,7 +14,7 @@ class DemoSeeder extends Seeder
     {
         $user = User::updateOrCreate(['email' => 'demo@awanesia.id'], [
             'name' => 'Pelanggan Demo',
-            'password' => 'demo12345',
+            'password' => env('DEMO_PASSWORD', 'demo12345'),
             'phone' => '081234567890',
             'role' => User::ROLE_CUSTOMER,
         ]);
