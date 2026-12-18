@@ -59,7 +59,7 @@ Kupon contoh: `MABA2026` (20% pengguna baru, maks. Rp50rb), `TAHUNAN10K` (Rp10rb
 
 | Variabel | Fungsi |
 | --- | --- |
-| `AWANESIA_WHATSAPP` | Nomor WA admin/call center, format `628xxxx` (tanpa `+`). **Masih placeholder, ganti!** |
+| `AWANESIA_WHATSAPP` | Nomor WA admin/call center, format `628xxxx` (tanpa `+`). |
 | `AWANESIA_SUPPORT_EMAIL` | Email support di footer. |
 | `AWANESIA_DOMAIN` | Domain induk subdomain pelanggan (`budi.awanesia.id`). |
 | `AWANESIA_STUDENT_EMAIL_SUFFIXES` | Akhiran email kampus yang diterima, dipisah koma (`.ac.id,.edu`). |
