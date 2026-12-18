@@ -17,6 +17,8 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [HandleInertiaRequests::class]);
+        // Percayai proxy (Cloudflare Tunnel/ngrok/load balancer) supaya HTTPS & host terdeteksi benar.
+        $middleware->trustProxies(at: '*');
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'service.access' => EnsureServiceAccess::class,

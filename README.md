@@ -100,6 +100,17 @@ php artisan test
 
 Mencakup harga & kupon, alur daftar → order → bayar → panel aktif, webhook Midtrans, batas paket, file manager (termasuk path traversal), backup/restore, terminal, dan hak akses admin.
 
+## Demo online gratis (Cloudflare Tunnel)
+
+Untuk menunjukkan web lokal ke orang lain tanpa hosting berbayar:
+
+1. Build aset dan matikan `npm run dev` (hapus `public/hot` kalau ada): `npm run build`
+2. Jalankan server: `php artisan serve`
+3. Di terminal lain: `cloudflared tunnel --url http://localhost:8000`
+4. Bagikan URL `https://xxxx.trycloudflare.com` yang muncul. Link aktif selama laptop & kedua terminal menyala.
+
+Install `cloudflared` di Windows: `winget install --id Cloudflare.cloudflared`.
+
 ## Deploy singkat
 
 ```bash
