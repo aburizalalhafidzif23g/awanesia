@@ -36,6 +36,9 @@ class DashboardController extends Controller
     public function renew(Request $request, Service $service, BillingService $billing): RedirectResponse
     {
         abort_unless($service->user_id === $request->user()->id, 404);
+        if ($service->status === Service::STATUS_TERMINATED) {
+            return back()->with('error', 'Layanan ini sudah dihapus dan tidak bisa diperpanjang. Silakan pesan baru.');
+        }
         $data = $request->validate(['cycle' => ['required', 'in:monthly,yearly']]);
 
         $existing = $service->orders()->where('type', 'renew')->where('status', 'pending')->latest()->first();

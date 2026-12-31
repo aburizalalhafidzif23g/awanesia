@@ -118,7 +118,7 @@ class BillingService
                 $order->coupon()->increment('used_count');
             }
 
-            return $order->type === 'renew' ? $this->extend($order) : $this->createService($order);
+            return $order->type === 'renew' ? $this->extend($order) : $this->fulfil($order);
         });
 
         if ($service) {
@@ -136,6 +136,28 @@ class BillingService
         });
     }
 
+    /**
+     * Uang yang sudah masuk tidak boleh gagal dicatat. Kalau domainnya terlanjur aktif (tagihan
+     * dobel lama, atau order batal yang tetap dibayar), perpanjang layanan milik orang yang sama.
+     */
+    private function fulfil(Order $order): ?Service
+    {
+        $existing = Service::where('domain', $order->domain)->first();
+        if (! $existing) {
+            return $this->createService($order);
+        }
+        if ($existing->user_id === $order->user_id && $existing->plan_id === $order->plan_id && $existing->status !== Service::STATUS_TERMINATED) {
+            $order->update(['service_id' => $existing->id]);
+
+            return $this->extend($order->refresh());
+        }
+        Log::critical('Pembayaran diterima, tetapi domain sudah dipakai. Perlu refund atau pindah domain.', [
+            'order' => $order->number, 'domain' => $order->domain,
+        ]);
+
+        return null;
+    }
+
     private function createService(Order $order): Service
     {
         $service = Service::create([
@@ -149,6 +171,7 @@ class BillingService
             'driver' => $this->provisioning->defaultDriverName(),
             'expires_at' => now()->addMonths(PricingService::CYCLES[$order->billing_cycle]),
         ]);
+        $service->domains()->create(['domain' => $service->domain, 'type' => 'primary', 'document_root' => 'public_html']);
         $order->update(['service_id' => $service->id]);
 
         return $service;

@@ -206,7 +206,7 @@ class FakeDriver implements ProvisioningDriver
                     throw new ProvisioningException('Domain sudah terdaftar.');
                 }
             }
-            $docroot = 'public_html/'.Str::slug(str_replace('.', '-', $domain));
+            $docroot = 'public_html/'.str_replace('.', '-', $domain);
             @mkdir($this->home($service).'/'.$docroot, 0775, true);
             $s['domains'][] = ['domain' => $domain, 'type' => $type, 'ssl' => false, 'ssl_expires_at' => null, 'document_root' => $docroot];
 
@@ -420,8 +420,22 @@ class FakeDriver implements ProvisioningDriver
     private function resolve(Service $service, string $path): string
     {
         $rel = $this->normalize($path);
+        $home = $this->home($service);
+        $full = $home.($rel === '' ? '' : "/{$rel}");
 
-        return $this->home($service).($rel === '' ? '' : "/{$rel}");
+        // Cek lokasi sebenarnya: symlink di dalam home tidak boleh menunjuk ke luar.
+        // Path yang belum ada dicek lewat folder induk terdekat yang sudah ada.
+        $probe = $full;
+        while (! file_exists($probe) && ! is_link($probe)) {
+            $probe = dirname($probe);
+        }
+        $real = realpath($probe);
+        $realHome = realpath($home);
+        if ($real === false || ($real !== $realHome && ! str_starts_with($real, $realHome.'/'))) {
+            throw new ProvisioningException('Akses di luar folder home tidak diizinkan.');
+        }
+
+        return $full;
     }
 
     private function backupFile(Service $service, string $id): string

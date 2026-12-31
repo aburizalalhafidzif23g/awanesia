@@ -6,7 +6,7 @@ use App\Models\Service;
 use Closure;
 use Illuminate\Http\Request;
 
-/** Panel hanya untuk pemilik layanan (atau admin), dan layanan harus aktif. */
+/** Panel hanya untuk pemilik layanan (atau admin), dan layanan harus aktif serta belum kedaluwarsa. */
 class EnsureServiceAccess
 {
     public function handle(Request $request, Closure $next)
@@ -22,6 +22,11 @@ class EnsureServiceAccess
                 Service::STATUS_SUSPENDED => 'Layanan ditangguhkan. Silakan perpanjang atau hubungi admin.',
                 default => 'Layanan sudah tidak aktif.',
             });
+        }
+
+        // Berlaku langsung saat masa aktif habis, tanpa menunggu jadwal suspend. Admin tetap bisa masuk.
+        if ($service->isExpired() && ! $user->isAdmin()) {
+            return redirect()->route('client.dashboard')->with('error', 'Masa aktif layanan sudah habis. Silakan perpanjang.');
         }
 
         return $next($request);

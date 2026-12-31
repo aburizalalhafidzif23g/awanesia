@@ -1,0 +1,516 @@
+#!/usr/bin/python3 -I
+"""awanesia-ctl: satu-satunya pintu root untuk panel Awanesia (Tahap 2.0).
+
+Dipanggil panel lewat `sudo -n /usr/local/sbin/awanesia-ctl` TANPA argumen.
+Perintah dibaca sebagai satu objek JSON dari stdin, jadi password tidak pernah
+muncul di `ps`, dan sudoers bisa melarang argumen apa pun.
+
+Prinsip:
+- Hanya aksi di ACTIONS yang bisa dijalankan, dan semua isian dicek regex ketat.
+- Tidak pernah memakai shell; semua perintah dijalankan sebagai daftar argumen.
+- Hanya akun yang DIBUAT script ini (tercatat di /etc/awanesia/accounts) yang bisa
+  diubah. Akun buatan tangan dari Tahap 1.1 (sanutama, u234421) tidak tersentuh.
+- Apa pun di dalam /home/<user> dikerjakan sebagai user itu, bukan root, supaya
+  symlink buatan pelanggan tidak bisa mengarahkan root ke file lain.
+"""
+import fcntl
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import syslog
+import tempfile
+import time
+
+CONFIG_FILE = '/etc/awanesia/ctl.json'
+ACCOUNTS = '/etc/awanesia/accounts'
+LOCK = '/run/awanesia-ctl.lock'
+RELOAD_LOCK = '/run/awanesia-ols.lock'
+LOG_ROOT = '/var/log/awanesia'
+ARCHIVE = '/var/backups/awanesia'
+SUSPENDED_ROOT = '/var/www/awanesia-suspended'
+LSWS = '/usr/local/lsws'
+HTTPD_CONF = f'{LSWS}/conf/httpd_config.conf'
+VHOSTS = f'{LSWS}/conf/vhosts'
+GROUP = 'hostingusers'
+VH_PREFIX = 'aw_'
+
+USER_RE = re.compile(r'aw[a-z0-9]{1,14}\Z')
+LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+DOMAIN_RE = re.compile(rf'(?:{LABEL}\.)+[a-z]{{2,63}}\Z')
+PASSWORD_RE = re.compile(r'[!-9;-~]{8,64}\Z')  # ASCII tanpa spasi dan ":" (pemisah chpasswd)
+
+os.environ.clear()
+os.environ.update(PATH='/usr/sbin:/usr/bin:/sbin:/bin', LC_ALL='C.UTF-8')
+os.umask(0o022)
+
+
+class CtlError(Exception):
+    """Pesan aman untuk ditampilkan ke pelanggan."""
+
+
+def run(*cmd, stdin=None, check=True):
+    p = subprocess.run(cmd, input=stdin, text=True, capture_output=True, timeout=300, cwd='/')
+    if check and p.returncode != 0:
+        # Hanya nama program dan stderr yang dicatat; stdin bisa berisi password.
+        syslog.syslog(syslog.LOG_ERR, f'{cmd[0]} gagal ({p.returncode}): {p.stderr.strip()[:500]}')
+        raise CtlError('Operasi di server gagal. Hubungi admin.')
+    return p
+
+
+# ---------- validasi & catatan akun ----------
+
+def load_config():
+    with open(CONFIG_FILE) as f:
+        c = json.load(f)
+    c['platform_domain'] = str(c['platform_domain']).lower()
+    if not DOMAIN_RE.match(c['platform_domain']):
+        raise CtlError('platform_domain di ctl.json tidak valid.')
+    c.setdefault('listener', 'HTTP')
+    c.setdefault('lsphp', f'{LSWS}/lsphp83/bin/lsphp')
+    c.setdefault('reserved', [])
+    return c
+
+
+def text(req, key, pattern, message):
+    v = req.get(key)
+    if not isinstance(v, str) or not pattern.match(v):
+        raise CtlError(message)
+    return v
+
+
+def get_user(req):
+    return text(req, 'user', USER_RE, 'Username akun tidak valid.')
+
+
+def get_domain(req):
+    d = text(req, 'domain', DOMAIN_RE, 'Nama domain tidak valid.')
+    if len(d) > 253:
+        raise CtlError('Nama domain tidak valid.')
+    return d
+
+
+def record_path(user):
+    return f'{ACCOUNTS}/{user}.json'
+
+
+def write_atomic(path, content, mode=0o600, owner=None):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.aw-')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        if owner:
+            os.chown(tmp, *owner)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def save(acc):
+    write_atomic(record_path(acc['user']), json.dumps(acc, indent=2))
+
+
+def all_accounts():
+    out = []
+    for name in sorted(os.listdir(ACCOUNTS)):
+        if name.endswith('.json') and not name.startswith('.'):
+            with open(f'{ACCOUNTS}/{name}') as f:
+                out.append(json.load(f))
+    return out
+
+
+def load_account(req):
+    """Akun harus tercatat DAN cocok dengan id layanan di panel."""
+    user = get_user(req)
+    if not os.path.isfile(record_path(user)):
+        raise CtlError('Akun tidak ditemukan di server.')
+    with open(record_path(user)) as f:
+        acc = json.load(f)
+    if acc['service_id'] != get_service_id(req):
+        raise CtlError('Akun ini milik layanan lain.')
+    return acc
+
+
+def get_service_id(req):
+    v = req.get('service_id')
+    if type(v) is not int or v < 1:
+        raise CtlError('ID layanan tidak valid.')
+    return v
+
+
+def user_exists(user):
+    try:
+        pwd.getpwnam(user)
+        return True
+    except KeyError:
+        return False
+
+
+def is_within(child, parent):
+    return child == parent or child.endswith('.' + parent)
+
+
+def assert_domain_free(cfg, domain, user):
+    """Tolak domain yang sama/induk/anak dari domain milik akun lain atau VHost buatan tangan."""
+    for acc in all_accounts():
+        if acc['user'] == user:
+            if any(d['domain'] == domain for d in acc['domains']):
+                raise CtlError('Domain sudah terdaftar.')
+            continue
+        for d in acc['domains']:
+            if is_within(domain, d['domain']) or is_within(d['domain'], domain):
+                raise CtlError('Domain sudah dipakai akun lain.')
+    with open(HTTPD_CONF) as f:
+        conf = f.read()
+    for vh, names in re.findall(r'^[ \t]*map[ \t]+(\S+)[ \t]+(.+)$', conf, re.M):
+        if not vh.startswith(VH_PREFIX) and domain in [n.strip().lower() for n in names.split(',')]:
+            raise CtlError('Domain sudah dipakai di server.')
+
+
+def check_primary(cfg, domain):
+    suffix = '.' + cfg['platform_domain']
+    label = domain[:-len(suffix)] if domain.endswith(suffix) else ''
+    if not label or '.' in label or label in cfg['reserved']:
+        raise CtlError('Subdomain ini tidak bisa dipakai.')
+
+
+# ---------- OpenLiteSpeed ----------
+
+def vhost_name(acc, d):
+    return VH_PREFIX + acc['user'] + ('' if d['type'] == 'primary' else '_' + d['domain'].replace('.', '_'))
+
+
+def vhost_conf(cfg, acc, d):
+    user, name = acc['user'], vhost_name(acc, d)
+    logs = f'{LOG_ROOT}/{user}'
+    if acc['suspended']:
+        return f'''docRoot                   {SUSPENDED_ROOT}/
+vhDomain                  {d['domain']}
+index {{
+  useServer               0
+  indexFiles              index.html
+}}
+rewrite {{
+  enable                  1
+  rules                   <<<END_rules
+RewriteCond %{{REQUEST_URI}} !^/index\\.html$
+RewriteRule .* /index.html [L]
+  END_rules
+}}
+'''
+    children = 5 if d['type'] == 'primary' else 3
+    return f'''docRoot                   /home/{user}/{d['document_root']}/
+vhDomain                  {d['domain']}
+enableGzip                1
+
+errorlog {logs}/error.log {{
+  useServer               0
+  logLevel                WARN
+  rollingSize             10M
+}}
+
+accesslog {logs}/access.log {{
+  useServer               0
+  logHeaders              3
+  rollingSize             10M
+  keepDays                7
+}}
+
+index {{
+  useServer               0
+  indexFiles              index.php, index.html, index.htm
+}}
+
+extprocessor lsphp_{name} {{
+  type                    lsapi
+  address                 uds://tmp/lshttpd/lsphp_{name}.sock
+  maxConns                {children}
+  env                     PHP_LSAPI_CHILDREN={children}
+  env                     LSAPI_AVOID_FORK=200M
+  initTimeout             60
+  retryTimeout            0
+  persistConn             1
+  respBuffer              0
+  autoStart               1
+  path                    {cfg['lsphp']}
+  backlog                 50
+  instances               1
+  extUser                 {user}
+  extGroup                {user}
+  priority                0
+  memSoftLimit            384M
+  memHardLimit            512M
+  procSoftLimit           50
+  procHardLimit           64
+}}
+
+scripthandler {{
+  add                     lsapi:lsphp_{name} php
+}}
+
+phpIniOverride {{
+  php_admin_value open_basedir "/home/{user}"
+  php_admin_value upload_tmp_dir "/home/{user}/tmp"
+  php_admin_value session.save_path "/home/{user}/tmp"
+  php_admin_value sys_temp_dir "/home/{user}/tmp"
+}}
+
+rewrite {{
+  enable                  1
+  autoLoadHtaccess        1
+}}
+'''
+
+
+def render_httpd(conf, listener, vhosts):
+    """Buang semua blok/map aw_* lalu tulis ulang. Bagian lain tidak diubah."""
+    conf = re.sub(rf'^virtualhost {VH_PREFIX}[\w-]+[ \t]*\{{\n.*?^\}}\n?', '', conf, flags=re.M | re.S | re.I)
+    conf = re.sub(rf'^[ \t]*map[ \t]+{VH_PREFIX}[\w-]+[ \t].*\n', '', conf, flags=re.M)
+    head = re.search(rf'^listener[ \t]+{re.escape(listener)}[ \t]*\{{[ \t]*\n', conf, re.M)
+    if not head:
+        raise CtlError(f'Listener {listener} tidak ada di httpd_config.conf.')
+    maps = ''.join(f'  map                     {n} {dom}\n' for n, dom, _ in vhosts)
+    # Map ditaruh sebelum penutup blok listener.
+    end = re.compile(r'^\}', re.M).search(conf, head.end())
+    if not end:
+        raise CtlError('Blok listener di httpd_config.conf tidak lengkap.')
+    conf = conf[:end.start()] + maps + conf[end.start():]
+    blocks = ''.join(f'''virtualhost {n} {{
+  vhRoot                  {root}/
+  configFile              $SERVER_ROOT/conf/vhosts/{n}/vhconf.conf
+  allowSymbolLink         2
+  enableScript            1
+  restrained              1
+  setUIDMode              0
+}}
+''' for n, _, root in vhosts)
+    return conf.rstrip('\n') + '\n\n' + blocks
+
+
+def sync_ols(cfg):
+    """Samakan konfigurasi OLS dengan catatan akun, lalu jadwalkan reload tanpa jeda."""
+    st = os.stat(HTTPD_CONF)
+    owner = (st.st_uid, st.st_gid)
+    wanted, vhosts = set(), []
+    for acc in all_accounts():
+        for d in acc['domains']:
+            name = vhost_name(acc, d)
+            wanted.add(name)
+            vhosts.append((name, d['domain'], SUSPENDED_ROOT if acc['suspended'] else f"/home/{acc['user']}"))
+            os.makedirs(f'{VHOSTS}/{name}', mode=0o750, exist_ok=True)
+            os.chown(f'{VHOSTS}/{name}', *owner)
+            write_atomic(f'{VHOSTS}/{name}/vhconf.conf', vhost_conf(cfg, acc, d), 0o640, owner)
+    with open(HTTPD_CONF) as f:
+        old = f.read()
+    new = render_httpd(old, cfg['listener'], vhosts)
+    if new != old:
+        backup = f'{HTTPD_CONF}.awanesia.bak'
+        write_atomic(backup, old, 0o640, owner)
+        write_atomic(HTTPD_CONF, new, stat_mode(st), owner)
+    for name in os.listdir(VHOSTS):
+        if name.startswith(VH_PREFIX) and name not in wanted:
+            shutil.rmtree(f'{VHOSTS}/{name}')
+    schedule_reload()
+
+
+def stat_mode(st):
+    return st.st_mode & 0o7777
+
+
+def schedule_reload():
+    # Ditunda 2 detik supaya request panel yang sedang berjalan sempat selesai.
+    ctl = f'{LSWS}/bin/lswsctrl'
+    if os.path.isdir('/run/systemd/system'):
+        run('systemd-run', '--quiet', '--collect', '--on-active=2', 'flock', RELOAD_LOCK, ctl, 'restart')
+    else:
+        subprocess.Popen(['sh', '-c', f'sleep 2; exec flock {RELOAD_LOCK} {ctl} restart'], cwd='/', start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# ---------- aksi ----------
+
+def as_user(user, *cmd, stdin=None):
+    return run('runuser', '-u', user, '--', *cmd, stdin=stdin)
+
+
+def write_index(user, docroot, domain):
+    """Halaman awal, ditulis sebagai pelanggan. `set -C` = jangan menimpa file yang sudah ada."""
+    html = (f'<!doctype html>\n<html lang="id">\n<head><meta charset="utf-8"><title>{domain}</title></head>\n'
+            f'<body style="font-family:sans-serif;text-align:center;padding:4rem">\n  <h1>{domain} sudah online</h1>\n'
+            f'  <p>Ganti file ini dengan website Anda.</p>\n</body>\n</html>\n')
+    as_user(user, 'sh', '-c', 'mkdir -p "$1" && cd "$1" && { [ -e index.html ] || [ -e index.php ] || cat > index.html; }',
+            'sh', f'/home/{user}/{docroot}', stdin=html)
+
+
+def worker_user():
+    """OLS baru memakai `workerUser` (lswrkr); versi lama memakai `user` (nobody)."""
+    with open(HTTPD_CONF) as f:
+        found = dict(re.findall(r'^(workerUser|user)[ \t]+(\w+)', f.read(), re.M))
+    for name in (found.get('workerUser'), found.get('user'), 'nobody'):
+        if name and user_exists(name):
+            return name
+
+
+def create_account(cfg, req):
+    user, sid, domain = get_user(req), get_service_id(req), get_domain(req)
+    password = text(req, 'password', PASSWORD_RE, 'Password akun tidak valid.')
+    check_primary(cfg, domain)
+    if os.path.isfile(record_path(user)):
+        # Percobaan ulang setelah gagal di tengah jalan: lanjutkan, jangan buat dobel.
+        acc = load_account(req)
+        if acc['domains'][0]['domain'] != domain:
+            raise CtlError('Username sudah dipakai domain lain.')
+    else:
+        if user_exists(user) or os.path.lexists(f'/home/{user}'):
+            raise CtlError('Username sudah dipakai di server.')
+        assert_domain_free(cfg, domain, user)
+        acc = {'user': user, 'service_id': sid, 'suspended': False, 'ready': False,
+               'domains': [{'domain': domain, 'type': 'primary', 'document_root': 'public_html'}]}
+        save(acc)
+    if not acc['ready']:
+        home, logs = f'/home/{user}', f'{LOG_ROOT}/{user}'
+        if not user_exists(user):
+            run('useradd', '-m', '-s', '/bin/bash', '-G', GROUP, user)
+        # Log ditulis web server di luar home. Kalau di dalam home, pelanggan bisa
+        # menggantinya dengan symlink dan membuat web server menulis ke file lain.
+        os.makedirs(logs, exist_ok=True)
+        shutil.chown(logs, worker_user(), user)
+        os.chmod(logs, 0o2750)
+        as_user(user, 'sh', '-c', 'cd "$1" && mkdir -p public_html tmp && { [ -e logs ] || ln -s "$2" logs; }', 'sh', home, logs)
+        run('chown', '-hR', f'{user}:nogroup', home)
+        as_user(user, 'chmod', '700', f'{home}/tmp')
+        as_user(user, 'chmod', '750', home, f'{home}/public_html')
+        write_index(user, 'public_html', domain)
+        run('chpasswd', stdin=f'{user}:{password}\n')  # terakhir: akun baru bisa login setelah izinnya terkunci
+        acc['ready'] = True
+        save(acc)
+    sync_ols(cfg)
+    return {'ref': f'srv-{user}'}
+
+
+def set_suspended(cfg, req, flag):
+    acc = load_account(req)
+    user = acc['user']
+    if flag:
+        run('usermod', '-L', '-e', '1', user)  # password dikunci + akun kedaluwarsa: su/terminal ditolak
+        run('pkill', '-KILL', '-u', user, check=False)
+    else:
+        run('usermod', '-U', '-e', '', user)
+    acc['suspended'] = flag
+    save(acc)
+    sync_ols(cfg)
+    return {}
+
+
+def suspend_account(cfg, req):
+    return set_suspended(cfg, req, True)
+
+
+def unsuspend_account(cfg, req):
+    return set_suspended(cfg, req, False)
+
+
+def terminate_account(cfg, req):
+    acc = load_account(req)
+    user = acc['user']
+    if user_exists(user):
+        run('usermod', '-L', '-e', '1', user)
+        run('pkill', '-KILL', '-u', user, check=False)
+        os.makedirs(ARCHIVE, mode=0o700, exist_ok=True)
+        os.chmod(ARCHIVE, 0o700)
+        # Arsip terakhir sebelum dihapus, hanya bisa dibaca root.
+        dest = f'{ARCHIVE}/{user}-{time.strftime("%Y%m%d-%H%M%S")}.tar.gz'
+        os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        run('tar', '-czf', dest, '-C', '/home', '--', user)
+        run('userdel', '-r', user)
+    os.unlink(record_path(user))
+    shutil.rmtree(f'{LOG_ROOT}/{user}', ignore_errors=True)
+    sync_ols(cfg)
+    return {}
+
+
+def add_domain(cfg, req):
+    acc, domain = load_account(req), get_domain(req)
+    kind = req.get('type')
+    if kind not in ('addon', 'subdomain') or acc['suspended']:
+        raise CtlError('Domain tidak bisa ditambahkan.')
+    owned = any(is_within(domain, d['domain']) for d in acc['domains'])
+    if kind == 'subdomain' and not owned:
+        raise CtlError('Subdomain harus berada di bawah domain milik akun ini.')
+    if kind == 'addon' and (is_within(domain, cfg['platform_domain']) or is_within(cfg['platform_domain'], domain)):
+        raise CtlError('Domain ini tidak bisa dipakai.')
+    assert_domain_free(cfg, domain, acc['user'])
+    docroot = 'public_html/' + domain.replace('.', '-')
+    write_index(acc['user'], docroot, domain)
+    acc['domains'].append({'domain': domain, 'type': kind, 'document_root': docroot})
+    save(acc)
+    sync_ols(cfg)
+    return {'document_root': docroot}
+
+
+def remove_domain(cfg, req):
+    """Hanya melepas domain. File di document root sengaja tidak dihapus."""
+    acc, domain = load_account(req), get_domain(req)
+    acc['domains'] = [d for d in acc['domains'] if d['type'] == 'primary' or d['domain'] != domain]
+    save(acc)
+    sync_ols(cfg)
+    return {}
+
+
+def usage(cfg, req):
+    acc = load_account(req)
+    user = acc['user']
+    du = run('du', '-sxk', f'/home/{user}', check=False).stdout.split()
+    cpu = rss = procs = 0
+    for line in run('ps', '-u', user, '-o', 'pcpu=,rss=', check=False).stdout.splitlines():
+        c, r = line.split()
+        cpu, rss, procs = cpu + float(c), rss + int(r), procs + 1
+    with open('/proc/meminfo') as f:
+        total = int(re.search(r'MemTotal:\s+(\d+)', f.read()).group(1))
+    return {'disk_used_mb': round(int(du[0]) / 1024, 2) if du else 0,
+            'cpu_percent': min(100, round(cpu / (os.cpu_count() or 1))),
+            'ram_percent': min(100, round(100 * rss / total)), 'processes': procs}
+
+
+ACTIONS = {f.__name__: f for f in (create_account, suspend_account, unsuspend_account, terminate_account,
+                                   add_domain, remove_domain, usage)}
+
+
+def main():
+    syslog.openlog('awanesia-ctl')
+    try:
+        if len(sys.argv) != 1 or os.geteuid() != 0:
+            raise CtlError('Jalankan sebagai root, tanpa argumen.')
+        raw = sys.stdin.read(65537)
+        req = json.loads(raw) if len(raw) <= 65536 else None
+        action = req.get('action') if isinstance(req, dict) else None
+        if not isinstance(action, str) or action not in ACTIONS:
+            raise CtlError('Aksi tidak dikenal.')
+        cfg = load_config()
+        os.makedirs(ACCOUNTS, mode=0o700, exist_ok=True)
+        with open(LOCK, 'w') as lock:
+            if action != 'usage':
+                fcntl.flock(lock, fcntl.LOCK_EX)  # satu perubahan pada satu waktu
+            data = ACTIONS[action](cfg, req)
+        if action != 'usage':
+            syslog.syslog(f'{action} user={req.get("user")} domain={req.get("domain", "-")!r} ok')
+        out = {'ok': True, 'data': data}
+    except CtlError as e:
+        out = {'ok': False, 'error': str(e)}
+    except Exception as e:  # rincian ke syslog, bukan ke pelanggan
+        syslog.syslog(syslog.LOG_ERR, f'{type(e).__name__}: {e}')
+        out = {'ok': False, 'error': 'Operasi di server gagal. Hubungi admin.'}
+    print(json.dumps(out))
+    return 0 if out['ok'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -12,9 +12,15 @@ class DatabaseSeeder extends Seeder
     {
         $this->call(PlanSeeder::class);
 
-        User::updateOrCreate(['email' => env('ADMIN_EMAIL', 'admin@awanesia.id')], [
+        // Lewat config, bukan env(): env() kosong setelah `php artisan config:cache`.
+        $admin = config('awanesia.admin');
+        if (app()->isProduction() && (strlen((string) $admin['password']) < 12 || $admin['password'] === 'ganti-password-ini')) {
+            throw new \RuntimeException('Isi ADMIN_PASSWORD di .env (minimal 12 karakter, bukan password contoh) sebelum seeding di produksi.');
+        }
+        // firstOrCreate: seeding ulang saat deploy tidak menimpa password yang sudah diganti.
+        User::firstOrCreate(['email' => $admin['email']], [
             'name' => 'Admin Awanesia',
-            'password' => env('ADMIN_PASSWORD', 'ganti-password-ini'),
+            'password' => $admin['password'],
             'role' => User::ROLE_ADMIN,
             'phone' => config('awanesia.whatsapp'),
             'email_verified_at' => now(),

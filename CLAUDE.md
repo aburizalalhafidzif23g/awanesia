@@ -37,11 +37,14 @@ Alur: `OrderController@store` → `BillingService::createOrder` (pakai `PricingS
 
 **Aturan:** semua hitungan harga lewat `PricingService` (jangan hitung di controller/frontend). Tahunan = bulanan × (12 − `config('awanesia.yearly_free_months')`).
 
-### Provisioning adapter (server belum siap)
+### Provisioning adapter
 
 - Kontrak: `app/Services/Provisioning/ProvisioningDriver.php` (akun, file, database, domain/SSL, FTP, backup, terminal).
 - `ProvisioningManager` memilih driver per layanan (`services.driver`, default `AWANESIA_PROVISIONING_DRIVER`), terdaftar di `config/awanesia.php` → `provisioning.drivers`.
 - `Drivers/FakeDriver`: sandbox nyata di `storage/app/private/hosting/{username}/home` + `state.json`; backup = zip sungguhan; terminal tiruan.
+- `Drivers/ServerDriver` (`AWANESIA_PROVISIONING_DRIVER=server`): akun Linux, domain/VHost OpenLiteSpeed, dan pemakaian resource lewat `server/awanesia-ctl` (sudo tanpa argumen, JSON lewat stdin). Modul lain masih melempar "belum terhubung ke server". Operasi root baru = fungsi baru di `ACTIONS` pada script itu, dengan validasi sendiri; jangan percaya validasi panel.
+- Kepemilikan domain diputuskan `DomainRegistry` + tabel `service_domains` (domain unik). Jangan memanggil `addDomain` tanpa `claim()`. Daftar subdomain sistem: `awanesia.reserved_subdomains`, samakan dengan `/etc/awanesia/ctl.json`.
+- Layanan kedaluwarsa: ditutup oleh `EnsureServiceAccess`, lalu ditangguhkan `services:suspend-expired` tiap jam.
 - Controller panel (`app/Http/Controllers/Panel/*`) **hanya** bicara ke driver via `PanelController::driver()`. Batas paket dicek di controller (`assertLimit`), bukan di driver.
 - Error untuk pengguna: lempar `ProvisioningException` (pesan Indonesia) → otomatis jadi flash error / JSON 422 (lihat `bootstrap/app.php`).
 - Menambah driver sungguhan: buat kelas baru yang implement `ProvisioningDriver` (mis. SSH ke server + script, API HestiaCP/aaPanel, LXD API untuk VPS), daftarkan di `config/awanesia.php`, set env. Path file selalu relatif ke home akun dan wajib dinormalisasi (tolak `..`).
@@ -77,4 +80,4 @@ Alias import `@/` = `resources/js/`.
 
 ## Belum dikerjakan (ide lanjutan)
 
-Driver server sungguhan, reset password via email, invoice PDF, notifikasi email/WA otomatis (invoice baru, H-7 jatuh tempo), scheduler auto-suspend layanan kedaluwarsa, upgrade/downgrade paket prorata, Email hosting, phpMyAdmin/SSO, CI GitHub Actions.
+`ServerDriver` untuk file, database, FTP, backup, dan terminal; reset password via email, invoice PDF, notifikasi email/WA otomatis (invoice baru, H-7 jatuh tempo), upgrade/downgrade paket prorata, Email hosting, phpMyAdmin/SSO, CI GitHub Actions.

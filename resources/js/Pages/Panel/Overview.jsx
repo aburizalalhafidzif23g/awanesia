@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { Link } from '@inertiajs/react'
 import { Server, Activity, Cpu, MemoryStick, HardDrive, FolderOpen, Globe, Database, ArchiveRestore, ChevronRight, Network } from 'lucide-react'
 import PanelLayout from '@/Layouts/PanelLayout'
@@ -7,16 +6,10 @@ import CopyField from '@/Components/CopyField'
 import { fmtDate } from '@/lib/format'
 
 export default function Overview({ service, usage, counts, credentials }) {
-    const [tick, setTick] = useState(0)
-    useEffect(() => {
-        const t = setInterval(() => setTick((x) => x + 1), 2000)
-        return () => clearInterval(t)
-    }, [])
-    const wobble = (base, spread) => Math.max(2, Math.min(98, Math.round(base + Math.sin(tick * 1.3 + base) * spread)))
     const diskPct = Math.max(1, Math.round((usage.disk_used_mb / usage.disk_limit_mb) * 100))
     const live = [
-        ['CPU', wobble(usage.cpu_percent, 6), 'bg-indigo-500', Cpu, `${wobble(usage.cpu_percent, 6)}%`],
-        ['RAM', wobble(usage.ram_percent, 4), 'bg-blue-500', MemoryStick, `${wobble(usage.ram_percent, 4)}%`],
+        ['CPU', usage.cpu_percent, 'bg-indigo-500', Cpu, `${usage.cpu_percent}%`],
+        ['RAM', usage.ram_percent, 'bg-blue-500', MemoryStick, `${usage.ram_percent}%`],
         ['Disk', diskPct, 'bg-emerald-500', HardDrive, `${usage.disk_used_mb} / ${usage.disk_limit_mb} MB`],
     ]
     const base = `/panel/${service.id}`
@@ -35,7 +28,7 @@ export default function Overview({ service, usage, counts, credentials }) {
                         <span className="grid h-12 w-12 place-items-center rounded-xl bg-indigo-50 text-indigo-600"><Server className="h-6 w-6" /></span>
                         <div>
                             <p className="text-lg font-bold text-slate-900">{service.domain}</p>
-                            <p className="text-sm text-slate-500">{service.plan} · IP {usage.ip} · aktif s/d {fmtDate(service.expires_at)}</p>
+                            <p className="text-sm text-slate-500">{service.plan}{usage.ip && ` · IP ${usage.ip}`} · aktif s/d {fmtDate(service.expires_at)}</p>
                         </div>
                     </div>
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"><Activity className="h-3.5 w-3.5" /> Online</span>
