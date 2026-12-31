@@ -56,7 +56,7 @@ export default function Overview({ service, usage, counts, credentials }) {
                     </Link>
                 ))}
             </div>
-            <Card title="Akses SSH / FTP utama">
+            <Card title="Akun hosting (untuk Web Terminal)">
                 <div className="grid gap-4 md:grid-cols-3">
                     <CopyField label="Host" value={credentials.host} />
                     <CopyField label="Username" value={credentials.username} />

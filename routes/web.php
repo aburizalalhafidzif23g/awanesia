@@ -52,6 +52,8 @@ Route::middleware(['auth', 'service.access'])->prefix('panel/{service}')->name('
     Route::post('/files/folder', [Panel\FileController::class, 'folder'])->name('files.folder');
     Route::post('/files/upload', [Panel\FileController::class, 'upload'])->name('files.upload');
     Route::post('/files/rename', [Panel\FileController::class, 'rename'])->name('files.rename');
+    Route::post('/files/compress', [Panel\FileController::class, 'compress'])->name('files.compress');
+    Route::post('/files/extract', [Panel\FileController::class, 'extract'])->name('files.extract');
     Route::post('/files/delete', [Panel\FileController::class, 'destroy'])->name('files.delete');
 
     Route::get('/databases', [Panel\DatabaseController::class, 'index'])->name('databases');

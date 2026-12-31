@@ -14,7 +14,8 @@ class FtpController extends PanelController
     {
         return $this->page('Ftp', $service, [
             'accounts' => $this->driver($service)->listFtpAccounts($service),
-            'host' => 'ftp.'.$service->domain,
+            // Cloudflare Tunnel gratis tidak meneruskan FTP, jadi alamatnya diisi lewat .env.
+            'host' => config('awanesia.ftp_host') ?: ($service->driver === 'server' ? null : 'ftp.'.$service->domain),
             'suffix' => '@'.$service->domain,
         ]);
     }
@@ -23,9 +24,9 @@ class FtpController extends PanelController
     {
         $data = $request->validate([
             'user' => ['required', 'string', 'max:20', 'regex:/^[a-z0-9_]+$/'],
-            'password' => ['nullable', 'string', 'min:8', 'max:64'],
+            'password' => ['nullable', 'string', 'min:8', 'max:64', self::PASSWORD_RULE],
             'directory' => ['nullable', 'string', 'max:200', 'not_regex:/\.\./'],
-        ]);
+        ], ['password.regex' => 'Password hanya boleh huruf, angka, dan simbol, tanpa spasi atau titik dua.']);
         $d = $this->driver($service);
         $this->assertLimit($service, 'ftp_accounts', count($d->listFtpAccounts($service)), 'akun FTP');
 

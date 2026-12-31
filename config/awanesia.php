@@ -14,6 +14,9 @@ return [
     // Samakan dengan "reserved" di /etc/awanesia/ctl.json pada server.
     'reserved_subdomains' => ['www', 'mail', 'panel', 'admin', 'api', 'ftp', 'ns1', 'ns2', 'term', 'phpmyadmin', 'pma'],
 
+    // Alamat FTP yang ditampilkan ke pelanggan, mis. IP LAN server. Kosong = "hubungi admin".
+    'ftp_host' => env('AWANESIA_FTP_HOST'),
+
     // Bayar tahunan = harga bulanan x (12 - free_months).
     'yearly_free_months' => 2,
 

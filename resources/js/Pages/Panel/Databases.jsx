@@ -7,7 +7,7 @@ import { fmtDateTime } from '@/lib/format'
 
 const limitText = (n) => (n === -1 || n == null ? 'tanpa batas' : `maks. ${n}`)
 
-export default function Databases({ service, databases, prefix }) {
+export default function Databases({ service, databases, prefix, phpmyadmin }) {
     const { data, setData, post, processing, errors, reset } = useForm({ name: '', password: '' })
     const [ask, confirmView] = useConfirm()
     const max = service.limits.databases
@@ -45,7 +45,8 @@ export default function Databases({ service, databases, prefix }) {
                         ))}
                     </div>
                 )}
-                <p className="mt-4 text-xs text-slate-500">Host database: <span className="font-mono">localhost</span> · Port 3306. Password user ditampilkan sekali saat dibuat.</p>
+                <p className="mt-4 text-xs text-slate-500">Host database: <span className="font-mono">127.0.0.1</span> · Port 3306. Password user ditampilkan sekali saat dibuat.</p>
+                {phpmyadmin && <a href={phpmyadmin} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs font-semibold text-indigo-600 hover:underline">Buka phpMyAdmin →</a>}
             </Card>
         </PanelLayout>
     )

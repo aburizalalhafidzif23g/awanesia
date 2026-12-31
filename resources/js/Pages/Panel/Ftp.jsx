@@ -35,7 +35,7 @@ export default function Ftp({ service, accounts, host, suffix }) {
             )}
             <Card title="Koneksi FTP">
                 <div className="grid gap-4 md:grid-cols-3">
-                    <CopyField label="Host" value={host} />
+                    {host ? <CopyField label="Host" value={host} /> : <p className="self-center text-sm text-slate-500">Hubungi admin untuk alamat server FTP.</p>}
                     <CopyField label="Port" value="21" />
                     <CopyField label="Protokol" value="FTPS (explicit TLS)" />
                 </div>

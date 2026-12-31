@@ -33,6 +33,7 @@ DB_USERNAME=awanesia_panel
 DB_PASSWORD=password-acak-yang-kuat
 AWANESIA_DOMAIN=domainanda.my.id
 AWANESIA_PROVISIONING_DRIVER=server
+AWANESIA_FTP_HOST=ip-lan-ubuntu-host
 ADMIN_EMAIL=email-anda
 ADMIN_PASSWORD=password-admin-minimal-12-karakter
 ```
@@ -75,6 +76,35 @@ bash server/install.sh domainanda.my.id
 
 Script ini memasang `/usr/local/sbin/awanesia-ctl`, `/etc/awanesia/ctl.json`, dan aturan sudo yang hanya mengizinkan `nobody` menjalankan script itu **tanpa argumen**. Cek dengan `sudo -l -U nobody`.
 
+Supaya database pelanggan dibuat lewat `sanpanel_admin` (sesuai modul), **ganti dulu password bawaannya**, lalu simpan di file yang hanya bisa dibaca root:
+
+```bash
+mariadb -e "ALTER USER 'sanpanel_admin'@'127.0.0.1' IDENTIFIED BY 'password-baru-yang-kuat';"
+install -m 600 /dev/null /etc/awanesia/db.cnf
+nano /etc/awanesia/db.cnf
+```
+
+```ini
+[client]
+host=127.0.0.1
+user=sanpanel_admin
+password=password-baru-yang-kuat
+```
+
+Tanpa file ini, script memakai login root MariaDB lewat socket.
+
+Untuk FTP, isi `/etc/pure-ftpd/conf/CreateHomeDir` dengan `no`, lalu `systemctl restart pure-ftpd`. Folder FTP sudah dibuat panel, dan opsi `yes` membuat Pure-FTPd menulis folder sebagai root di lokasi yang bisa dipengaruhi pelanggan.
+
+Supaya upload di atas 2 MB bisa, tambahkan di `vhconf.conf` milik `sanpanel_ui`:
+
+```conf
+phpIniOverride {
+  php_admin_value upload_max_filesize "20M"
+  php_admin_value post_max_size "100M"
+  php_admin_value memory_limit "256M"
+}
+```
+
 ## 5. Siapkan aplikasi
 
 ```bash
@@ -105,15 +135,18 @@ id awuji
 curl -s -H 'Host: uji.domainanda.my.id' http://127.0.0.1/
 ```
 
+Lalu coba di panel: buat database dan buka phpMyAdmin dengan user-nya, buat akun FTP dan login lewat FileZilla di jaringan LAN, serta upload dan ekstrak file zip.
+
 Kalau layanan tetap *pending*, lihat `storage/logs/laravel.log` dan `journalctl -t awanesia-ctl`, perbaiki, lalu tekan **provision** di Admin → Layanan. Aman diulang.
 
 ## Yang perlu diketahui
 
 - **Hanya akun buatan panel** (awalan `aw`) yang bisa diubah. `sanutama` dan `u234421` tidak tersentuh.
-- **Terminate** menghapus akun Linux, tetapi home-nya diarsipkan dulu di `/var/backups/awanesia` (hanya root). Bersihkan arsip lama secara berkala.
+- **Suspend** mengunci website, terminal, database, dan FTP sekaligus.
+- **Terminate** menghapus akun Linux, database, dan FTP, tetapi home dan isi databasenya diarsipkan dulu di `/var/backups/awanesia` (hanya root). Bersihkan arsip lama secara berkala.
 - **Log website** disimpan di `/var/log/awanesia/<user>`, dan `/home/<user>/logs` adalah symlink ke sana. Kalau folder lognya milik pelanggan, ia bisa membuat web server menulis ke file lain.
 - **Subdomain bertingkat** (`blog.toko.domainanda.my.id`) tidak tercakup sertifikat gratis Cloudflare, jadi HTTPS-nya gagal kecuali memakai sertifikat tambahan.
 - **Domain sendiri (addon)** perlu ditambahkan manual sebagai rute di Cloudflare Tunnel.
-- **Kuota disk** baru ditampilkan, belum dipaksakan oleh sistem.
+- **Kuota disk** dipaksakan di File Manager dan FTP. File yang dibuat lewat terminal atau script PHP, dan isi database, belum dibatasi.
 - Jangan mengubah konfigurasi yang sama lewat WebAdmin OpenLiteSpeed saat panel sedang membuat akun. Salinan sebelum perubahan terakhir ada di `httpd_config.conf.awanesia.bak`.
-- Belum terhubung ke server: File Manager, database, FTP, backup, dan terminal di panel.
+- Belum terhubung ke server: backup dan terminal di panel. Web Terminal dari Tahap 1.1 tetap bisa dipakai lewat `term.domainanda.my.id`.

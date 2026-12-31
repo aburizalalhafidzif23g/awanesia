@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link, router } from '@inertiajs/react'
-import { Folder, FileCode2, FileText, Trash2, Plus, ChevronRight, ArrowLeft, Upload, Pencil, Save, Loader2, FilePlus2 } from 'lucide-react'
+import { Folder, FileCode2, FileText, Trash2, Plus, ChevronRight, ArrowLeft, Upload, Pencil, Save, Loader2, FilePlus2, FileArchive, PackageOpen } from 'lucide-react'
 import PanelLayout from '@/Layouts/PanelLayout'
 import Modal from '@/Components/Modal'
 import { Btn, Card, useConfirm } from '@/Components/ui'
@@ -25,6 +25,9 @@ export default function Files({ service, path, items, usage }) {
     const addFile = () => name.trim() && router.post(`${base}/save`, { path: join(path, name.trim()), contents: '' }, { ...opts, onSuccess: () => setName('') })
     const upload = (files) => files.length && router.post(`${base}/upload`, { path, files: Array.from(files) }, { ...opts, forceFormData: true })
     const remove = (n) => ask(`Hapus "${n}"? Tindakan ini tidak bisa dibatalkan.`, () => router.post(`${base}/delete`, { path: join(path, n) }, opts))
+
+    const zip = (n) => router.post(`${base}/compress`, { path: join(path, n) }, opts)
+    const unzip = (n) => ask(`Ekstrak "${n}" ke folder ini? File dengan nama yang sama akan ditimpa.`, () => router.post(`${base}/extract`, { path: join(path, n) }, opts))
 
     const open = async (n) => {
         const p = join(path, n)
@@ -98,6 +101,11 @@ export default function Files({ service, path, items, usage }) {
                             )}
                             <span className="hidden w-20 text-right text-xs text-slate-400 sm:block">{i.type === 'dir' ? '-' : fmtBytes(i.size)}</span>
                             <span className="hidden w-32 text-right text-xs text-slate-400 md:block">{new Date(i.modified * 1000).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                            {i.type === 'file' && /\.zip$/i.test(i.name) ? (
+                                <button onClick={() => unzip(i.name)} className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" aria-label={`Ekstrak ${i.name}`} title="Ekstrak"><PackageOpen className="h-4 w-4" /></button>
+                            ) : (
+                                <button onClick={() => zip(i.name)} className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" aria-label={`Jadikan zip ${i.name}`} title="Jadikan zip"><FileArchive className="h-4 w-4" /></button>
+                            )}
                             <button onClick={() => setRenaming(i.name)} className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-indigo-50 hover:text-indigo-600" aria-label={`Ganti nama ${i.name}`}><Pencil className="h-4 w-4" /></button>
                             <button onClick={() => remove(i.name)} className="grid h-9 w-9 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600" aria-label={`Hapus ${i.name}`}><Trash2 className="h-4 w-4" /></button>
                         </div>

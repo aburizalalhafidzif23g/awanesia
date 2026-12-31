@@ -48,6 +48,27 @@ class PanelTest extends TestCase
         $this->assertSame(['a.txt', 'index.html'], $names);
     }
 
+    public function test_zip_dan_ekstrak(): void
+    {
+        $this->actingAs($this->user)->post($this->url('/files/save'), ['path' => 'public_html/foto/a.txt', 'contents' => 'halo']);
+        $this->post($this->url('/files/compress'), ['path' => 'public_html/foto'])->assertSessionHas('success');
+        $this->post($this->url('/files/delete'), ['path' => 'public_html/foto']);
+        $this->post($this->url('/files/extract'), ['path' => 'public_html/foto.zip'])->assertSessionHas('success');
+        $this->getJson($this->url('/files/read?path=public_html/foto/a.txt'))->assertJson(['contents' => 'halo']);
+    }
+
+    public function test_zip_dengan_path_keluar_home_ditolak(): void
+    {
+        $file = "{$this->hostingRoot}/{$this->service->username}/home/public_html/jahat.zip";
+        $zip = new \ZipArchive;
+        $zip->open($file, \ZipArchive::CREATE);
+        $zip->addFromString('aman.txt', 'x');
+        $zip->addFromString('../../../jahat.txt', 'x');
+        $zip->close();
+        $this->actingAs($this->user)->post($this->url('/files/extract'), ['path' => 'public_html/jahat.zip'])->assertSessionHas('error');
+        $this->assertFileDoesNotExist(dirname($file).'/aman.txt');
+    }
+
     public function test_path_traversal_ditolak(): void
     {
         $this->actingAs($this->user)->from($this->url('/files'))

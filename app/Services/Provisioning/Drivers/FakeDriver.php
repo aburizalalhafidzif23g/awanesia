@@ -161,6 +161,61 @@ class FakeDriver implements ProvisioningDriver
         rename($src, $dst);
     }
 
+    public function compressPath(Service $service, string $path): void
+    {
+        $this->assertWritable($service, 0);
+        $src = $this->resolve($service, $path);
+        if ($src === $this->home($service) || ! file_exists($src)) {
+            throw new ProvisioningException('File atau folder tidak ditemukan.');
+        }
+        if (file_exists("{$src}.zip")) {
+            throw new ProvisioningException('Sudah ada file zip dengan nama ini.');
+        }
+        $zip = new ZipArchive;
+        $zip->open("{$src}.zip", ZipArchive::CREATE);
+        if (is_file($src)) {
+            $zip->addFile($src, basename($src));
+        } else {
+            $zip->addEmptyDir(basename($src));
+            $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST);
+            foreach ($it as $f) {
+                if ($f->isLink()) {
+                    continue;
+                }
+                $rel = basename($src).'/'.substr($f->getPathname(), strlen($src) + 1);
+                $f->isDir() ? $zip->addEmptyDir($rel) : $zip->addFile($f->getPathname(), $rel);
+            }
+        }
+        $zip->close();
+    }
+
+    public function extractArchive(Service $service, string $path): void
+    {
+        $file = $this->resolve($service, $path);
+        $zip = new ZipArchive;
+        if (! is_file($file) || $zip->open($file) !== true) {
+            throw new ProvisioningException('File ini bukan arsip zip yang valid.');
+        }
+        try {
+            $base = dirname($this->normalize($path));
+            $size = 0;
+            // Semua nama dicek sebelum satu file pun ditulis.
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $this->resolve($service, $base.'/'.$zip->getNameIndex($i));
+                $size += $zip->statIndex($i)['size'];
+            }
+            $this->assertWritable($service, $size);
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = $zip->getNameIndex($i);
+                str_ends_with($name, '/')
+                    ? @mkdir($this->resolve($service, "{$base}/{$name}"), 0775, true)
+                    : $this->writeFile($service, "{$base}/{$name}", (string) $zip->getFromIndex($i));
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
     // ================= database =================
 
     public function listDatabases(Service $service): array

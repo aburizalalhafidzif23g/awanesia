@@ -15,8 +15,7 @@ use Illuminate\Support\Facades\Process;
  * Panel berjalan sebagai `nobody`, jadi semua operasi root lewat script
  * server/awanesia-ctl (sudo tanpa argumen, perintah JSON lewat stdin).
  *
- * Tahap ini mencakup akun hosting, domain, dan pemakaian resource. Modul lain
- * (file, database, FTP, backup, terminal) menolak dengan pesan jelas, bukan simulasi.
+ * Backup dan terminal di panel belum tersambung: menolak dengan pesan jelas, bukan simulasi.
  */
 class ServerDriver implements ProvisioningDriver
 {
@@ -60,7 +59,7 @@ class ServerDriver implements ProvisioningDriver
 
         return [
             'disk_used_mb' => $u['disk_used_mb'],
-            'disk_limit_mb' => (int) ($service->plan?->limit('disk_mb') ?? 1024),
+            'disk_limit_mb' => $this->diskLimit($service),
             'cpu_percent' => $u['cpu_percent'],
             'ram_percent' => $u['ram_percent'],
             'ip' => '', // server di belakang Cloudflare Tunnel, tidak punya IP publik
@@ -98,67 +97,86 @@ class ServerDriver implements ProvisioningDriver
         throw new ProvisioningException('HTTPS diatur lewat Cloudflare. Hubungi admin untuk mengaktifkannya di domain ini.');
     }
 
-    // ================= belum tersedia =================
+    // ================= file manager =================
 
     public function listFiles(Service $service, string $path): array
     {
-        $this->notYet('File Manager');
+        return $this->call($service, 'list_files', ['path' => $path]);
     }
 
     public function readFile(Service $service, string $path): string
     {
-        $this->notYet('File Manager');
+        return $this->call($service, 'read_file', ['path' => $path]);
     }
 
     public function writeFile(Service $service, string $path, string $contents): void
     {
-        $this->notYet('File Manager');
+        $this->call($service, 'write_file', ['path' => $path, 'limit_mb' => $this->diskLimit($service)], $contents);
     }
 
     public function makeDirectory(Service $service, string $path): void
     {
-        $this->notYet('File Manager');
+        $this->call($service, 'make_dir', ['path' => $path]);
     }
 
     public function deletePath(Service $service, string $path): void
     {
-        $this->notYet('File Manager');
+        $this->call($service, 'delete_path', ['path' => $path]);
     }
 
     public function renamePath(Service $service, string $from, string $to): void
     {
-        $this->notYet('File Manager');
+        $this->call($service, 'rename_path', ['from' => $from, 'to' => $to]);
     }
+
+    public function compressPath(Service $service, string $path): void
+    {
+        $this->call($service, 'zip_path', ['path' => $path, 'limit_mb' => $this->diskLimit($service)]);
+    }
+
+    public function extractArchive(Service $service, string $path): void
+    {
+        $this->call($service, 'unzip_file', ['path' => $path, 'limit_mb' => $this->diskLimit($service)]);
+    }
+
+    // ================= database =================
 
     public function listDatabases(Service $service): array
     {
-        return [];
+        return $this->call($service, 'list_databases');
     }
 
+    /** Di server, user database selalu sama dengan nama databasenya. */
     public function createDatabase(Service $service, string $name, string $user, string $password): void
     {
-        $this->notYet('Database');
+        $this->call($service, 'create_database', ['name' => $name, 'password' => $password]);
     }
 
     public function deleteDatabase(Service $service, string $name): void
     {
-        $this->notYet('Database');
+        $this->call($service, 'delete_database', ['name' => $name]);
     }
+
+    // ================= FTP =================
 
     public function listFtpAccounts(Service $service): array
     {
-        return [];
+        return $this->call($service, 'list_ftp');
     }
 
     public function createFtpAccount(Service $service, string $user, string $password, string $directory): void
     {
-        $this->notYet('Akun FTP');
+        $this->call($service, 'create_ftp', [
+            'ftp_user' => $user, 'password' => $password, 'directory' => $directory, 'quota_mb' => $this->diskLimit($service),
+        ]);
     }
 
     public function deleteFtpAccount(Service $service, string $user): void
     {
-        $this->notYet('Akun FTP');
+        $this->call($service, 'delete_ftp', ['ftp_user' => $user]);
     }
+
+    // ================= belum tersedia =================
 
     public function listBackups(Service $service): array
     {
@@ -192,10 +210,16 @@ class ServerDriver implements ProvisioningDriver
         throw new ProvisioningException("{$feature} belum terhubung ke server.");
     }
 
-    private function call(Service $service, string $action, array $data = []): array
+    private function diskLimit(Service $service): int
+    {
+        return (int) ($service->plan?->limit('disk_mb') ?? 1024);
+    }
+
+    /** Baris pertama stdin = perintah JSON, sisanya = isi file (khusus write_file). */
+    private function call(Service $service, string $action, array $data = [], string $body = ''): mixed
     {
         $result = Process::timeout(120)
-            ->input(json_encode(['action' => $action, 'user' => $service->username, 'service_id' => $service->id] + $data))
+            ->input(json_encode(['action' => $action, 'user' => $service->username, 'service_id' => $service->id] + $data)."\n".$body)
             ->run($this->command);
 
         $response = json_decode($result->output(), true);
