@@ -80,6 +80,9 @@ class FakeDriver implements ProvisioningDriver
             'cpu_percent' => 5 + ($seed % 25),
             'ram_percent' => 20 + ($seed % 35),
             'ip' => '103.28.'.(10 + $seed % 200).'.'.(20 + intdiv($seed, 7) % 200),
+            // Simulasi tidak punya proses atau service sungguhan, jadi tidak dikarang.
+            'processes' => null,
+            'services' => [],
         ];
     }
 

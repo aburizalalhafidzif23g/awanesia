@@ -142,6 +142,8 @@ Kalau layanan tetap *pending*, lihat `storage/logs/laravel.log` dan `journalctl 
 ## Yang perlu diketahui
 
 - **Hanya akun buatan panel** (awalan `aw`) yang bisa diubah. `sanutama` dan `u234421` tidak tersentuh.
+- **Web Terminal**: tombol di panel membuka `https://term.domainanda.my.id` dari Tahap 1.1. Kalau alamatnya berbeda, isi `AWANESIA_TERMINAL_URL`.
+- **Status layanan** di Ringkasan dibaca dari `systemctl is-active` untuk `lshttpd`, `mariadb`, `pure-ftpd`, dan `sanpanel-terminal`.
 - **Suspend** mengunci website, terminal, database, dan FTP sekaligus.
 - **Terminate** menghapus akun Linux, database, dan FTP, tetapi home dan isi databasenya diarsipkan dulu di `/var/backups/awanesia` (hanya root). Bersihkan arsip lama secara berkala.
 - **Log website** disimpan di `/var/log/awanesia/<user>`, dan `/home/<user>/logs` adalah symlink ke sana. Kalau folder lognya milik pelanggan, ia bisa membuat web server menulis ke file lain.
@@ -149,4 +151,4 @@ Kalau layanan tetap *pending*, lihat `storage/logs/laravel.log` dan `journalctl 
 - **Domain sendiri (addon)** perlu ditambahkan manual sebagai rute di Cloudflare Tunnel.
 - **Kuota disk** dipaksakan di File Manager dan FTP. File yang dibuat lewat terminal atau script PHP, dan isi database, belum dibatasi.
 - Jangan mengubah konfigurasi yang sama lewat WebAdmin OpenLiteSpeed saat panel sedang membuat akun. Salinan sebelum perubahan terakhir ada di `httpd_config.conf.awanesia.bak`.
-- Belum terhubung ke server: backup dan terminal di panel. Web Terminal dari Tahap 1.1 tetap bisa dipakai lewat `term.domainanda.my.id`.
+- Belum terhubung ke server: backup di panel.

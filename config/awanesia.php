@@ -17,6 +17,9 @@ return [
     // Alamat FTP yang ditampilkan ke pelanggan, mis. IP LAN server. Kosong = "hubungi admin".
     'ftp_host' => env('AWANESIA_FTP_HOST'),
 
+    // Alamat Web Terminal (ttyd). Kosong = https://term.{domain}
+    'terminal_url' => env('AWANESIA_TERMINAL_URL'),
+
     // Bayar tahunan = harga bulanan x (12 - free_months).
     'yearly_free_months' => 2,
 

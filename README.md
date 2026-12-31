@@ -7,7 +7,7 @@ Platform bisnis **web hosting & cloud server** untuk UMKM, profesional, dan maha
 - **Control panel ala cPanel**: File Manager (upload, edit, rename, hapus), Database MariaDB, Domain & SSL, Akun FTP (chroot), Backup & restore, Web Terminal.
 - **Admin panel**: dashboard pendapatan, pengguna & verifikasi mahasiswa, paket/harga, order, invoice (konfirmasi bayar manual), layanan (suspend/unsuspend/terminate), kupon & diskon.
 
-> Semua operasi server lewat **provisioning adapter** (`app/Services/Provisioning`). Default lokal memakai `FakeDriver` (sandbox). `ServerDriver` mengelola akun Linux, VHost OpenLiteSpeed, file, database MariaDB, dan akun FTP sungguhan; backup dan terminal di panel belum tersambung ke server. Lihat [CLAUDE.md](CLAUDE.md) dan [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md).
+> Semua operasi server lewat **provisioning adapter** (`app/Services/Provisioning`). Default lokal memakai `FakeDriver` (sandbox). `ServerDriver` mengelola akun Linux, VHost OpenLiteSpeed, file, database MariaDB, dan akun FTP sungguhan; terminal membuka Web Terminal (ttyd), dan backup belum tersambung ke server. Lihat [CLAUDE.md](CLAUDE.md) dan [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md).
 
 ## Stack
 
