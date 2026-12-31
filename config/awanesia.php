@@ -4,7 +4,7 @@ return [
     'brand' => env('APP_NAME', 'Awanesia'),
 
     // Nomor WhatsApp admin / call center, format internasional tanpa "+".
-    'whatsapp' => env('AWANESIA_WHATSAPP', '6285353688041'),
+    'whatsapp' => env('AWANESIA_WHATSAPP', '6285777915663'),
     'support_email' => env('AWANESIA_SUPPORT_EMAIL', 'halo@awanesia.id'),
 
     // Domain induk subdomain pelanggan.
