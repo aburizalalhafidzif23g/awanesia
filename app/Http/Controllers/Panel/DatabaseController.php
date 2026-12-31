@@ -15,6 +15,7 @@ class DatabaseController extends PanelController
         return $this->page('Databases', $service, [
             'databases' => $this->driver($service)->listDatabases($service),
             'prefix' => $service->username.'_',
+            'phpmyadmin' => $service->driver === 'server' ? '/phpmyadmin/' : null,
         ]);
     }
 
@@ -22,8 +23,8 @@ class DatabaseController extends PanelController
     {
         $data = $request->validate([
             'name' => ['required', 'string', 'max:20', 'regex:/^[a-z0-9_]+$/'],
-            'password' => ['nullable', 'string', 'min:8', 'max:64'],
-        ], ['name.regex' => 'Gunakan huruf kecil, angka, atau underscore.']);
+            'password' => ['nullable', 'string', 'min:8', 'max:64', self::PASSWORD_RULE],
+        ], ['name.regex' => 'Gunakan huruf kecil, angka, atau underscore.', 'password.regex' => 'Password hanya boleh huruf, angka, dan simbol, tanpa spasi atau titik dua.']);
 
         $d = $this->driver($service);
         $this->assertLimit($service, 'databases', count($d->listDatabases($service)), 'database');

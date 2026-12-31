@@ -66,6 +66,22 @@ class FileController extends PanelController
         return back()->with('success', 'Nama diganti.');
     }
 
+    public function compress(Request $request, Service $service): RedirectResponse
+    {
+        $path = $request->validate(['path' => ['required', 'string', 'max:500']])['path'];
+        $this->driver($service)->compressPath($service, $path);
+
+        return back()->with('success', basename($path).'.zip dibuat.');
+    }
+
+    public function extract(Request $request, Service $service): RedirectResponse
+    {
+        $path = $request->validate(['path' => ['required', 'string', 'max:500', 'regex:/\.zip$/i']])['path'];
+        $this->driver($service)->extractArchive($service, $path);
+
+        return back()->with('success', basename($path).' diekstrak.');
+    }
+
     public function destroy(Request $request, Service $service): RedirectResponse
     {
         $data = $request->validate(['path' => ['required', 'string', 'max:500']]);

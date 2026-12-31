@@ -2,8 +2,9 @@
 """awanesia-ctl: satu-satunya pintu root untuk panel Awanesia (Tahap 2.0).
 
 Dipanggil panel lewat `sudo -n /usr/local/sbin/awanesia-ctl` TANPA argumen.
-Perintah dibaca sebagai satu objek JSON dari stdin, jadi password tidak pernah
-muncul di `ps`, dan sudoers bisa melarang argumen apa pun.
+Baris pertama stdin = satu objek JSON (perintah), sisanya = isi file untuk
+write_file. Password tidak pernah muncul di `ps`, dan sudoers bisa melarang
+argumen apa pun.
 
 Prinsip:
 - Hanya aksi di ACTIONS yang bisa dijalankan, dan semua isian dicek regex ketat.
@@ -19,11 +20,13 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import syslog
 import tempfile
 import time
+import zipfile
 
 CONFIG_FILE = '/etc/awanesia/ctl.json'
 ACCOUNTS = '/etc/awanesia/accounts'
@@ -37,6 +40,15 @@ HTTPD_CONF = f'{LSWS}/conf/httpd_config.conf'
 VHOSTS = f'{LSWS}/conf/vhosts'
 GROUP = 'hostingusers'
 VH_PREFIX = 'aw_'
+DB_CNF = '/etc/awanesia/db.cnf'
+DB_HOST = '127.0.0.1'
+DB_LIMITS = 'MAX_QUERIES_PER_HOUR 5000 MAX_UPDATES_PER_HOUR 1000 MAX_CONNECTIONS_PER_HOUR 500 MAX_USER_CONNECTIONS 15'
+FTP_PASSWD = '/etc/pure-ftpd/pureftpd.passwd'
+FTP_PDB = '/etc/pure-ftpd/pureftpd.pdb'
+FTP_KBPS = '5120'
+MAX_EDIT = 1024 * 1024
+MAX_ZIP_ENTRIES = 20000
+KEEP_DIRS = ('public_html', 'logs', 'tmp')
 
 USER_RE = re.compile(r'aw[a-z0-9]{1,14}\Z')
 LABEL = r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
@@ -404,6 +416,9 @@ def set_suspended(cfg, req, flag):
         run('pkill', '-KILL', '-u', user, check=False)
     else:
         run('usermod', '-U', '-e', '', user)
+    if acc.get('databases'):
+        sql(''.join(f"ALTER USER IF EXISTS '{d['name']}'@'{DB_HOST}' ACCOUNT {'LOCK' if flag else 'UNLOCK'};\n" for d in acc['databases']))
+    ftp_lock(acc, flag)
     acc['suspended'] = flag
     save(acc)
     sync_ols(cfg)
@@ -431,6 +446,13 @@ def terminate_account(cfg, req):
         os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         run('tar', '-czf', dest, '-C', '/home', '--', user)
         run('userdel', '-r', user)
+    for d in list(acc.get('databases', [])):
+        dump_database(user, d['name'])
+        drop_database(d['name'])
+    for a in acc.get('ftp', []):
+        run('pure-pw', 'userdel', a['user'], '-f', FTP_PASSWD, check=False)
+    if acc.get('ftp'):
+        ftp_commit()
     os.unlink(record_path(user))
     shutil.rmtree(f'{LOG_ROOT}/{user}', ignore_errors=True)
     sync_ols(cfg)
@@ -465,6 +487,437 @@ def remove_domain(cfg, req):
     return {}
 
 
+# ---------- database ----------
+
+def sql(statements):
+    """Lewat sanpanel_admin kalau /etc/awanesia/db.cnf ada, selain itu lewat socket root MariaDB."""
+    cnf = f'--defaults-file={DB_CNF}' if os.path.isfile(DB_CNF) else '--no-defaults'
+    return run('mariadb', cnf, '--batch', '--skip-column-names', stdin=statements).stdout
+
+
+def dump_database(user, name):
+    cnf = f'--defaults-file={DB_CNF}' if os.path.isfile(DB_CNF) else '--no-defaults'
+    if not sql(f"SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '{name}'").strip():
+        return
+    dest = f'{ARCHIVE}/{name}-{time.strftime("%Y%m%d-%H%M%S")}.sql'
+    os.close(os.open(dest, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    run('mariadb-dump', cnf, '--single-transaction', '--routines', f'--result-file={dest}', name)
+
+
+def drop_database(name):
+    sql(f"DROP DATABASE IF EXISTS `{name}`;\nDROP USER IF EXISTS '{name}'@'{DB_HOST}';\n")
+
+
+def get_db_name(acc, req):
+    # Username tidak pernah memuat "_", jadi awalan ini pasti milik satu akun saja.
+    return text(req, 'name', re.compile(acc['user'] + r'_[a-z0-9_]{1,20}\Z'), 'Nama database tidak valid.')
+
+
+def create_database(cfg, req):
+    acc = load_active(req)
+    name = get_db_name(acc, req)
+    password = text(req, 'password', PASSWORD_RE, 'Password database tidak valid.')
+    if sql(f"SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '{name}' "
+           f"UNION SELECT 1 FROM mysql.user WHERE User = '{name}'").strip():
+        raise CtlError('Database dengan nama ini sudah ada.')
+    quoted = password.replace('\\', '\\\\').replace("'", "''")
+    grant = name.replace('_', '\\_')  # "_" adalah wildcard di GRANT
+    # Dicatat dulu, supaya kegagalan di tengah tetap bisa dibersihkan lewat hapus.
+    acc.setdefault('databases', []).append({'name': name, 'created_at': now()})
+    save(acc)
+    try:
+        sql(f"CREATE DATABASE `{name}` CHARACTER SET utf8mb4;\n"
+            f"CREATE USER '{name}'@'{DB_HOST}' IDENTIFIED BY '{quoted}' WITH {DB_LIMITS};\n"
+            f"GRANT ALL PRIVILEGES ON `{grant}`.* TO '{name}'@'{DB_HOST}';\n")
+    except CtlError:
+        drop_database(name)
+        acc['databases'].pop()
+        save(acc)
+        raise
+    return {}
+
+
+def list_databases(cfg, req):
+    acc = load_account(req)
+    dbs = acc.get('databases', [])
+    if not dbs:
+        return []
+    names = ','.join(f"'{d['name']}'" for d in dbs)
+    sizes = dict(line.split('\t') for line in sql(
+        f'SELECT TABLE_SCHEMA, SUM(DATA_LENGTH + INDEX_LENGTH) FROM information_schema.TABLES '
+        f'WHERE TABLE_SCHEMA IN ({names}) GROUP BY TABLE_SCHEMA').splitlines())
+    size = lambda n: 0 if sizes.get(n, 'NULL') == 'NULL' else round(int(sizes[n]) / 1048576, 2)
+    return [{'name': d['name'], 'user': d['name'], 'size_mb': size(d['name']), 'created_at': d['created_at']} for d in dbs]
+
+
+def delete_database(cfg, req):
+    acc = load_account(req)
+    name = get_db_name(acc, req)
+    if name not in [d['name'] for d in acc.get('databases', [])]:
+        raise CtlError('Database tidak ditemukan.')
+    drop_database(name)
+    acc['databases'] = [d for d in acc['databases'] if d['name'] != name]
+    save(acc)
+    return {}
+
+
+# ---------- FTP (Pure-FTPd virtual user) ----------
+
+def ftp_commit():
+    run('pure-pw', 'mkdb', FTP_PDB, '-f', FTP_PASSWD)
+    os.chmod(FTP_PASSWD, 0o600)
+    os.chmod(FTP_PDB, 0o600)
+
+
+def get_ftp_user(acc, req):
+    pattern = re.compile(r'[a-z0-9_]{1,20}@' + re.escape(acc['domains'][0]['domain']) + r'\Z')
+    return text(req, 'ftp_user', pattern, 'Username FTP tidak valid.')
+
+
+def create_ftp(cfg, req):
+    acc = load_active(req)
+    login = get_ftp_user(acc, req)
+    password = text(req, 'password', PASSWORD_RE, 'Password FTP tidak valid.')
+    quota = req.get('quota_mb')
+    if type(quota) is not int or not 1 <= quota <= 1048576:
+        raise CtlError('Kuota FTP tidak valid.')
+    if login in [a['user'] for a in acc.get('ftp', [])]:
+        raise CtlError('User FTP sudah ada.')
+    # Folder dibuat dan dicek sebagai pelanggan; hasilnya path sebenarnya tanpa symlink.
+    directory = run_as(acc['user'], fs_ftp_dir, req)
+    run('pure-pw', 'useradd', login, '-f', FTP_PASSWD, '-u', acc['user'], '-g', 'nogroup',
+        '-d', f"/home/{acc['user']}/{directory}", '-N', str(quota), '-t', FTP_KBPS, '-T', FTP_KBPS,
+        stdin=f'{password}\n{password}\n')
+    acc.setdefault('ftp', []).append({'user': login, 'directory': directory, 'created_at': now()})
+    save(acc)
+    ftp_commit()
+    return {}
+
+
+def list_ftp(cfg, req):
+    return load_account(req).get('ftp', [])
+
+
+def delete_ftp(cfg, req):
+    acc = load_account(req)
+    login = get_ftp_user(acc, req)
+    if login not in [a['user'] for a in acc.get('ftp', [])]:
+        raise CtlError('Akun FTP tidak ditemukan.')
+    run('pure-pw', 'userdel', login, '-f', FTP_PASSWD, check=False)
+    ftp_commit()
+    acc['ftp'] = [a for a in acc['ftp'] if a['user'] != login]
+    save(acc)
+    return {}
+
+
+def ftp_lock(acc, flag):
+    """Pure-FTPd tidak punya tombol kunci, jadi hash password diberi awalan "!" selama suspend."""
+    logins = {a['user'] for a in acc.get('ftp', [])}
+    if not logins:
+        return
+    with open(FTP_PASSWD) as f:
+        lines = f.read().splitlines()
+    for i, line in enumerate(lines):
+        parts = line.split(':')
+        if parts[0] in logins:
+            parts[1] = ('!' if flag else '') + parts[1].lstrip('!')
+            lines[i] = ':'.join(parts)
+    write_atomic(FTP_PASSWD, '\n'.join(lines) + '\n')
+    ftp_commit()
+
+
+# ---------- file manager ----------
+# Semua fungsi fs_* berjalan di proses anak yang sudah melepas root dan menjadi user
+# pelanggan. Pengecekan realpath menjaga batas home; izin Linux menjaga sisanya.
+
+def run_as(user, fn, req):
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(r)
+            try:
+                pw = pwd.getpwnam(user)
+                os.initgroups(user, pw.pw_gid)
+                os.setgid(pw.pw_gid)
+                os.setuid(pw.pw_uid)
+                if os.getuid() == 0 or os.geteuid() == 0:
+                    raise RuntimeError('gagal melepas root')
+                os.chdir('/')
+                out = {'data': fn(f'/home/{user}', req)}
+            except CtlError as e:
+                out = {'error': str(e)}
+            except (FileNotFoundError, NotADirectoryError):
+                out = {'error': 'File atau folder tidak ditemukan.'}
+            except PermissionError:
+                out = {'error': 'Akses ke file ini ditolak.'}
+            except OSError as e:
+                out = {'error': 'Operasi file gagal.', 'log': f'{fn.__name__}: {e.strerror}'}
+            except Exception as e:
+                out = {'error': 'Operasi file gagal.', 'log': f'{fn.__name__}: {type(e).__name__}: {e}'}
+            with os.fdopen(w, 'w') as f:
+                json.dump(out, f)
+        finally:
+            os._exit(0)
+    os.close(w)
+    with os.fdopen(r) as f:
+        raw = f.read()
+    os.waitpid(pid, 0)
+    out = json.loads(raw) if raw else {'error': 'Operasi file gagal.'}
+    if out.get('log'):
+        syslog.syslog(syslog.LOG_ERR, f'user={user} {out["log"]}')
+    if 'error' in out:
+        raise CtlError(out['error'])
+    return out['data']
+
+
+def split_path(path):
+    if not isinstance(path, str) or len(path) > 1000 or any(ord(c) < 32 for c in path):
+        raise CtlError('Path tidak valid.')
+    parts = [p for p in path.replace('\\', '/').split('/') if p not in ('', '.')]
+    if '..' in parts:
+        raise CtlError('Akses di luar folder home tidak diizinkan.')
+    return parts
+
+
+def inside(home, real, read_only=False):
+    # /home/<user>/logs adalah symlink ke folder log milik akun ini; boleh dibaca saja.
+    roots = [home] + ([f'{LOG_ROOT}/{os.path.basename(home)}'] if read_only else [])
+    if not any(is_child(real, r) for r in roots):
+        raise CtlError('Akses di luar folder home tidak diizinkan.')
+    return real
+
+
+def is_child(path, root):
+    return path == root or path.startswith(root + '/')
+
+
+def existing(home, path):
+    """Untuk membaca: seluruh path, termasuk symlink terakhir, harus berakhir di dalam home."""
+    return inside(home, os.path.realpath('/'.join([home] + split_path(path))), read_only=True)
+
+
+def entry(home, path):
+    """Untuk mengubah: folder induknya harus di dalam home; symlink terakhir tidak diikuti."""
+    parts = split_path(path)
+    if not parts:
+        raise CtlError('Folder home tidak bisa diubah.')
+    parent = inside(home, os.path.realpath('/'.join([home] + parts[:-1])))
+    return f'{parent}/{parts[-1]}'
+
+
+def protect(home, target):
+    if target in [f'{home}/{d}' for d in KEEP_DIRS]:
+        raise CtlError('Folder ini dibutuhkan sistem dan tidak bisa dihapus atau diganti namanya.')
+
+
+def used_bytes(home):
+    total = 0
+    for root, dirs, files in os.walk(home, onerror=lambda e: None):
+        for n in dirs + files:
+            try:
+                total += os.lstat(f'{root}/{n}').st_blocks * 512
+            except OSError:
+                pass
+    return total
+
+
+def free_bytes(home, req):
+    limit = req.get('limit_mb')
+    if type(limit) is not int or limit < 1:
+        raise CtlError('Batas disk tidak valid.')
+    return limit * 1048576 - used_bytes(home)
+
+
+def copy_limited(src, dst, budget):
+    """Salin dan hitung byte sungguhan, jadi ukuran palsu di arsip tidak bisa menembus kuota."""
+    done = 0
+    while chunk := src.read(262144):
+        done += len(chunk)
+        if done > budget:
+            raise CtlError('Kuota disk penuh. Upgrade paket atau hapus file lama.')
+        dst.write(chunk)
+    return done
+
+
+def save_stream(target, src, budget):
+    """Tulis ke file sementara lalu ganti nama: file lama utuh kalau gagal di tengah."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix='.aw-upload-')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            n = copy_limited(src, f, budget)
+        try:
+            mode = stat.S_IMODE(os.stat(target).st_mode) & 0o777
+        except OSError:
+            mode = 0o644
+        os.chmod(tmp, mode)
+        os.replace(tmp, target)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    return n
+
+
+def fs_ftp_dir(home, req):
+    parts = split_path(req.get('directory'))
+    if not parts or parts[0] != 'public_html':
+        raise CtlError('Folder FTP harus di dalam public_html.')
+    target = inside(home, os.path.realpath('/'.join([home] + parts)))
+    if not is_child(target, f'{home}/public_html') or ':' in target:
+        raise CtlError('Folder FTP harus di dalam public_html.')
+    os.makedirs(target, exist_ok=True)
+    return target[len(home) + 1:]
+
+
+def fs_list(home, req):
+    out = []
+    with os.scandir(existing(home, req.get('path'))) as it:
+        for e in it:
+            try:
+                st = e.stat()
+            except OSError:
+                st = e.stat(follow_symlinks=False)  # symlink rusak tetap ditampilkan
+            is_dir = stat.S_ISDIR(st.st_mode)
+            name = e.name.encode('utf-8', 'replace').decode()
+            out.append({'name': name, 'type': 'dir' if is_dir else 'file', 'size': 0 if is_dir else st.st_size, 'modified': int(st.st_mtime)})
+            if len(out) > 5000:
+                raise CtlError('Folder ini berisi terlalu banyak file untuk ditampilkan. Gunakan terminal.')
+    return sorted(out, key=lambda i: (i['type'] != 'dir', i['name']))
+
+
+def fs_read(home, req):
+    path = existing(home, req.get('path'))
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise CtlError('File tidak ditemukan.')
+    with open(path, 'rb') as f:
+        data = f.read(MAX_EDIT + 1)
+    if len(data) > MAX_EDIT:
+        raise CtlError('File terlalu besar untuk dibuka di editor (maks. 1 MB).')
+    try:
+        return data.decode()
+    except UnicodeDecodeError:
+        raise CtlError('File ini bukan teks, jadi tidak bisa dibuka di editor.')
+
+
+def fs_write(home, req):
+    target = entry(home, req.get('path'))
+    if os.path.isdir(target):
+        raise CtlError('Sudah ada folder dengan nama ini.')
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    save_stream(target, sys.stdin.buffer, free_bytes(home, req))
+
+
+def fs_mkdir(home, req):
+    target = entry(home, req.get('path'))
+    if os.path.lexists(target):
+        raise CtlError('Nama sudah dipakai.')
+    os.makedirs(target)
+
+
+def fs_delete(home, req):
+    target = entry(home, req.get('path'))
+    protect(home, target)
+    if os.path.isdir(target) and not os.path.islink(target):
+        shutil.rmtree(target)
+    else:
+        os.unlink(target)
+
+
+def fs_rename(home, req):
+    src, dst = entry(home, req.get('from')), entry(home, req.get('to'))
+    protect(home, src)
+    if os.path.lexists(dst):
+        raise CtlError('Nama tujuan sudah dipakai.')
+    os.rename(src, dst)
+
+
+def fs_zip(home, req):
+    src = entry(home, req.get('path'))
+    os.lstat(src)
+    dest = f'{src}.zip'
+    if os.path.lexists(dest):
+        raise CtlError('Sudah ada file zip dengan nama ini.')
+    base, count = os.path.dirname(src), 0
+    budget = free_bytes(home, req)
+    fd, tmp = tempfile.mkstemp(dir=base, prefix='.aw-zip-')
+    try:
+        with os.fdopen(fd, 'wb') as raw, zipfile.ZipFile(raw, 'w', zipfile.ZIP_DEFLATED, strict_timestamps=False) as z:
+            def add(path):
+                nonlocal count
+                count += 1
+                if count > MAX_ZIP_ENTRIES:
+                    raise CtlError('Terlalu banyak file untuk dijadikan zip.')
+                if path != tmp and not os.path.islink(path):  # symlink dilewati
+                    z.write(path, os.path.relpath(path, base))
+                if raw.tell() > budget:
+                    raise CtlError('Kuota disk penuh. Upgrade paket atau hapus file lama.')
+            add(src)
+            if os.path.isdir(src) and not os.path.islink(src):
+                for root, dirs, files in os.walk(src):
+                    for n in sorted(dirs) + sorted(files):
+                        add(f'{root}/{n}')
+        os.chmod(tmp, 0o644)
+        os.rename(tmp, dest)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def fs_unzip(home, req):
+    src = existing(home, req.get('path'))
+    base = '/'.join(split_path(req.get('path'))[:-1])
+    try:
+        z = zipfile.ZipFile(src)
+    except zipfile.BadZipFile:
+        raise CtlError('File ini bukan arsip zip yang valid.')
+    with z:
+        items = z.infolist()
+        if len(items) > MAX_ZIP_ENTRIES:
+            raise CtlError('Isi arsip terlalu banyak.')
+        # Semua nama dicek sebelum satu file pun ditulis.
+        for i in items:
+            if i.filename.startswith('/') or stat.S_ISLNK(i.external_attr >> 16) or i.flag_bits & 1:
+                raise CtlError('Arsip berisi path, symlink, atau password yang tidak didukung.')
+            split_path(i.filename)
+        budget = free_bytes(home, req)
+        try:
+            for i in items:
+                if not split_path(i.filename):
+                    continue
+                target = entry(home, f'{base}/{i.filename}')
+                if i.is_dir():
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                if os.path.isdir(target):
+                    raise CtlError('Isi arsip bentrok dengan folder yang sudah ada.')
+                with z.open(i) as f:
+                    budget -= save_stream(target, f, budget)
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, zipfile.zlib.error):
+            raise CtlError('Arsip rusak atau formatnya tidak didukung.')
+
+
+def file_action(fn, active=True):
+    def action(cfg, req):
+        acc = load_active(req) if active else load_account(req)
+        out = run_as(acc['user'], fn, req)
+        return {} if out is None else out
+    return action
+
+
+def now():
+    return time.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def load_active(req):
+    acc = load_account(req)
+    if acc['suspended']:
+        raise CtlError('Akun sedang ditangguhkan.')
+    return acc
+
+
 def usage(cfg, req):
     acc = load_account(req)
     user = acc['user']
@@ -481,7 +934,14 @@ def usage(cfg, req):
 
 
 ACTIONS = {f.__name__: f for f in (create_account, suspend_account, unsuspend_account, terminate_account,
-                                   add_domain, remove_domain, usage)}
+                                   add_domain, remove_domain, usage, create_database, list_databases, delete_database,
+                                   create_ftp, list_ftp, delete_ftp)}
+# Tidak mengubah catatan akun atau konfigurasi server, jadi tidak perlu antre.
+NO_LOCK = {'usage', 'list_databases', 'list_ftp'}
+for _name, _fn in {'list_files': fs_list, 'read_file': fs_read, 'write_file': fs_write, 'make_dir': fs_mkdir,
+                   'delete_path': fs_delete, 'rename_path': fs_rename, 'zip_path': fs_zip, 'unzip_file': fs_unzip}.items():
+    ACTIONS[_name] = file_action(_fn, active=_name not in ('list_files', 'read_file'))
+    NO_LOCK.add(_name)
 
 
 def main():
@@ -489,7 +949,7 @@ def main():
     try:
         if len(sys.argv) != 1 or os.geteuid() != 0:
             raise CtlError('Jalankan sebagai root, tanpa argumen.')
-        raw = sys.stdin.read(65537)
+        raw = sys.stdin.buffer.readline(65537)
         req = json.loads(raw) if len(raw) <= 65536 else None
         action = req.get('action') if isinstance(req, dict) else None
         if not isinstance(action, str) or action not in ACTIONS:
@@ -497,11 +957,12 @@ def main():
         cfg = load_config()
         os.makedirs(ACCOUNTS, mode=0o700, exist_ok=True)
         with open(LOCK, 'w') as lock:
-            if action != 'usage':
+            if action not in NO_LOCK:
                 fcntl.flock(lock, fcntl.LOCK_EX)  # satu perubahan pada satu waktu
             data = ACTIONS[action](cfg, req)
-        if action != 'usage':
-            syslog.syslog(f'{action} user={req.get("user")} domain={req.get("domain", "-")!r} ok')
+        if action not in NO_LOCK:
+            target = req.get('domain') or req.get('name') or req.get('ftp_user') or '-'
+            syslog.syslog(f'{action} user={req.get("user")} target={target!r} ok')
         out = {'ok': True, 'data': data}
     except CtlError as e:
         out = {'ok': False, 'error': str(e)}

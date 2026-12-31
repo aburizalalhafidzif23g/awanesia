@@ -13,6 +13,9 @@ use Inertia\Response;
 /** Dasar semua halaman control panel. Semua operasi server lewat driver(). */
 abstract class PanelController extends Controller
 {
+    /** Sama dengan PASSWORD_RE di server/awanesia-ctl. */
+    protected const PASSWORD_RULE = 'regex:/^[!-9;-~]+$/';
+
     public function __construct(protected ProvisioningManager $provisioning) {}
 
     protected function driver(Service $service): ProvisioningDriver

@@ -41,6 +41,12 @@ interface ProvisioningDriver
 
     public function renamePath(Service $service, string $from, string $to): void;
 
+    /** Buat {path}.zip di folder yang sama. */
+    public function compressPath(Service $service, string $path): void;
+
+    /** Ekstrak arsip zip ke folder tempat arsip itu berada; file bernama sama ditimpa. */
+    public function extractArchive(Service $service, string $path): void;
+
     // ---- database (MariaDB) ----
     /** @return list<array{name: string, user: string, size_mb: float, created_at: string}> */
     public function listDatabases(Service $service): array;

@@ -18,6 +18,8 @@ class ServerDriverTest extends TestCase
     /** @var list<array> perintah JSON yang dikirim ke awanesia-ctl */
     private array $sent = [];
 
+    private string $body = '';
+
     private array $reply = ['ok' => true, 'data' => ['ref' => 'srv-x', 'disk_used_mb' => 1.5, 'cpu_percent' => 2, 'ram_percent' => 3]];
 
     protected function setUp(): void
@@ -28,7 +30,8 @@ class ServerDriverTest extends TestCase
         Process::preventStrayProcesses();
         Process::fake(function ($process) {
             $this->assertSame(['sudo', '-n', '/usr/local/sbin/awanesia-ctl'], $process->command);
-            $this->sent[] = json_decode($process->input, true);
+            [$header, $this->body] = explode("\n", $process->input, 2);
+            $this->sent[] = json_decode($header, true);
 
             return Process::result(json_encode($this->reply), exitCode: $this->reply['ok'] ? 0 : 1);
         });
@@ -84,11 +87,27 @@ class ServerDriverTest extends TestCase
         $this->get("/panel/{$s->id}/domains")->assertInertia(fn ($p) => $p->where('domains.0.ssl', true)->where('domains.1.domain', 'tokoku.com')->where('domains.1.ssl', false));
     }
 
-    public function test_ringkasan_memakai_angka_server_dan_modul_lain_jujur_belum_tersedia(): void
+    public function test_ringkasan_memakai_angka_server_dan_terminal_jujur_belum_tersedia(): void
     {
         $s = $this->buy();
         $this->actingAs($s->user)->get("/panel/{$s->id}")->assertInertia(fn ($p) => $p->where('usage.disk_used_mb', 1.5)->where('usage.cpu_percent', 2));
-        $this->post("/panel/{$s->id}/databases", ['name' => 'satu'])->assertSessionHas('error', 'Database belum terhubung ke server.');
-        $this->from('/client')->get("/panel/{$s->id}/files")->assertRedirect('/client');
+        $this->postJson("/panel/{$s->id}/terminal", ['command' => 'ls'])->assertJson(['output' => 'Terminal di panel belum terhubung ke server.']);
+    }
+
+    public function test_database_ftp_dan_file_dikirim_ke_server(): void
+    {
+        $s = $this->buy();
+        $this->reply = ['ok' => true, 'data' => []];
+        $this->actingAs($s->user);
+
+        $this->post("/panel/{$s->id}/databases", ['name' => 'web', 'password' => "Ra'ha\\sia1"])->assertSessionHas('success');
+        $this->assertSame(['create_database', 'awtoko_web', "Ra'ha\\sia1"], [end($this->sent)['action'], end($this->sent)['name'], end($this->sent)['password']]);
+        $this->post("/panel/{$s->id}/databases", ['name' => 'web', 'password' => 'ada spasi:nya'])->assertSessionHasErrors('password');
+
+        $this->post("/panel/{$s->id}/ftp", ['user' => 'dev', 'directory' => 'public_html'])->assertSessionHas('success');
+        $this->assertSame(['dev@toko.awanesia.id', 5120], [end($this->sent)['ftp_user'], end($this->sent)['quota_mb']]);
+
+        $this->post("/panel/{$s->id}/files/save", ['path' => 'public_html/a.txt', 'contents' => "baris 1\nbaris 2"])->assertSessionHas('success');
+        $this->assertSame(['write_file', 'public_html/a.txt', "baris 1\nbaris 2"], [end($this->sent)['action'], end($this->sent)['path'], $this->body]);
     }
 }
