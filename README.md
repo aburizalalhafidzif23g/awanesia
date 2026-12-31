@@ -7,7 +7,7 @@ Platform bisnis **web hosting & cloud server** untuk UMKM, profesional, dan maha
 - **Control panel ala cPanel**: File Manager (upload, edit, rename, hapus), Database MariaDB, Domain & SSL, Akun FTP (chroot), Backup & restore, Web Terminal.
 - **Admin panel**: dashboard pendapatan, pengguna & verifikasi mahasiswa, paket/harga, order, invoice (konfirmasi bayar manual), layanan (suspend/unsuspend/terminate), kupon & diskon.
 
-> Server hosting sungguhan belum tersambung. Semua operasi server lewat **provisioning adapter** (`app/Services/Provisioning`). Saat ini memakai `FakeDriver` (sandbox lokal), tinggal tambah driver server sungguhan nanti. Lihat [CLAUDE.md](CLAUDE.md).
+> Semua operasi server lewat **provisioning adapter** (`app/Services/Provisioning`). Default lokal memakai `FakeDriver` (sandbox). `ServerDriver` membuat akun Linux dan VHost OpenLiteSpeed sungguhan; File Manager, database, FTP, backup, dan terminal belum tersambung ke server. Lihat [CLAUDE.md](CLAUDE.md) dan [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md).
 
 ## Stack
 
@@ -48,7 +48,7 @@ php artisan serve    # terminal 2
 
 | Peran | Email | Password |
 | --- | --- | --- |
-| Admin | `ADMIN_EMAIL` di `.env` (default `admin@awanesia.id`) | `ADMIN_PASSWORD` (default `ganti-password-ini`) |
+| Admin | `ADMIN_EMAIL` di `.env` (default `admin@awanesia.id`) | `ADMIN_PASSWORD` di `.env` (wajib diganti; produksi menolak password contoh) |
 | Pelanggan demo (hanya `APP_ENV=local`) | `demo@awanesia.id` | `demo12345` |
 
 Kupon contoh: `MABA2026` (20% pengguna baru, maks. Rp50rb), `TAHUNAN10K` (Rp10rb untuk tagihan tahunan).
@@ -63,7 +63,7 @@ Kupon contoh: `MABA2026` (20% pengguna baru, maks. Rp50rb), `TAHUNAN10K` (Rp10rb
 | `AWANESIA_SUPPORT_EMAIL` | Email support di footer. |
 | `AWANESIA_DOMAIN` | Domain induk subdomain pelanggan (`budi.awanesia.id`). |
 | `AWANESIA_STUDENT_EMAIL_SUFFIXES` | Akhiran email kampus yang diterima, dipisah koma (`.ac.id,.edu`). |
-| `AWANESIA_PROVISIONING_DRIVER` | Driver server: `fake` (default). |
+| `AWANESIA_PROVISIONING_DRIVER` | Driver server: `fake` (default, simulasi) atau `server` (hosting-server, lihat [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md)). |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Akun admin yang dibuat seeder. |
 | `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY` | Key Midtrans. Kosong = tombol bayar online disembunyikan, hanya bayar manual. |
 | `MIDTRANS_IS_PRODUCTION` | `false` = sandbox, `true` = production. |
@@ -112,6 +112,8 @@ Untuk menunjukkan web lokal ke orang lain tanpa hosting berbayar:
 Install `cloudflared` di Windows: `winget install --id Cloudflare.cloudflared`.
 
 ## Deploy singkat
+
+Untuk hosting-server (LXD + OpenLiteSpeed), ikuti [docs/DEPLOY-SERVER.md](docs/DEPLOY-SERVER.md).
 
 ```bash
 composer install --no-dev --optimize-autoloader

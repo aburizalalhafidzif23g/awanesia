@@ -44,8 +44,18 @@ class Service extends Model
         return $this->hasMany(Order::class);
     }
 
+    public function domains(): HasMany
+    {
+        return $this->hasMany(ServiceDomain::class);
+    }
+
     public function isActive(): bool
     {
         return $this->status === self::STATUS_ACTIVE;
+    }
+
+    public function isExpired(): bool
+    {
+        return $this->expires_at !== null && $this->expires_at->isPast();
     }
 }

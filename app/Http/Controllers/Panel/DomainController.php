@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Panel;
 
 use App\Models\Service;
+use App\Services\Provisioning\DomainRegistry;
+use App\Services\Provisioning\ProvisioningException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Response;
@@ -13,11 +15,10 @@ class DomainController extends PanelController
     {
         return $this->page('Domains', $service, [
             'domains' => $this->driver($service)->listDomains($service),
-            'nameservers' => ['ns1.'.config('awanesia.domain'), 'ns2.'.config('awanesia.domain')],
         ]);
     }
 
-    public function store(Request $request, Service $service): RedirectResponse
+    public function store(Request $request, Service $service, DomainRegistry $registry): RedirectResponse
     {
         $data = $request->validate([
             'domain' => ['required', 'string', 'max:253', 'regex:/^(?!-)([a-z0-9-]{1,63}\.)+[a-z]{2,}$/'],
@@ -29,9 +30,16 @@ class DomainController extends PanelController
         if ($data['type'] === 'addon') {
             $this->assertLimit($service, 'domains', $count, 'domain');
         }
-        $d->addDomain($service, strtolower($data['domain']), $data['type']);
+        // Klaim dulu di database (unik), baru sentuh server. Gagal di server = klaim dilepas.
+        $claim = $registry->claim($service, $data['domain'], $data['type']);
+        try {
+            $d->addDomain($service, $data['domain'], $data['type']);
+        } catch (\Throwable $e) {
+            $claim->delete();
+            throw $e;
+        }
 
-        return back()->with('success', "Domain {$data['domain']} ditambahkan. Arahkan nameserver/A record ke server kami.");
+        return back()->with('success', "Domain {$data['domain']} ditambahkan.");
     }
 
     public function ssl(Request $request, Service $service): RedirectResponse
@@ -39,13 +47,18 @@ class DomainController extends PanelController
         $domain = $request->validate(['domain' => ['required', 'string']])['domain'];
         $this->driver($service)->issueSsl($service, $domain);
 
-        return back()->with('success', "SSL Let's Encrypt untuk {$domain} terpasang.");
+        return back()->with('success', "SSL untuk {$domain} terpasang.");
     }
 
     public function destroy(Request $request, Service $service): RedirectResponse
     {
         $domain = $request->validate(['domain' => ['required', 'string']])['domain'];
+        $claim = $service->domains()->where('domain', $domain)->first();
+        if (! $claim || $claim->type === 'primary') {
+            throw new ProvisioningException('Domain ini tidak bisa dihapus.');
+        }
         $this->driver($service)->removeDomain($service, $domain);
+        $claim->delete();
 
         return back()->with('success', "Domain {$domain} dihapus.");
     }

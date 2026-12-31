@@ -5,12 +5,13 @@ namespace App\Http\Controllers\Client;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\Plan;
-use App\Models\Service;
 use App\Services\Billing\BillingService;
 use App\Services\Billing\PricingService;
+use App\Services\Provisioning\DomainRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -43,7 +44,7 @@ class OrderController extends Controller
         return response()->json($pricing->quote(Plan::findOrFail($data['plan_id']), $data['cycle'], $request->user(), $data['coupon'] ?? null)->toArray());
     }
 
-    public function store(Request $request, BillingService $billing): RedirectResponse
+    public function store(Request $request, BillingService $billing, DomainRegistry $domains): RedirectResponse
     {
         $data = $request->validate([
             'plan_id' => ['required', 'exists:plans,id'],
@@ -55,20 +56,26 @@ class OrderController extends Controller
         $plan = Plan::where('is_active', true)->findOrFail($data['plan_id']);
         $domain = $data['subdomain'].'.'.config('awanesia.domain');
 
-        $reserved = ['www', 'mail', 'panel', 'admin', 'api', 'ftp', 'ns1', 'ns2'];
-        $taken = in_array($data['subdomain'], $reserved, true)
-            || Service::where('domain', $domain)->exists()
-            || Order::where('domain', $domain)->where('status', Order::STATUS_PENDING)->where('user_id', '!=', $request->user()->id)->exists();
-        if ($taken) {
-            throw ValidationException::withMessages(['subdomain' => 'Subdomain sudah dipakai, coba nama lain.']);
-        }
+        // Dikunci per domain supaya klik ganda atau dua pembeli bersamaan tidak membuat dua tagihan.
+        return Cache::lock("order-domain:{$domain}", 10)->block(5, function () use ($request, $billing, $domains, $plan, $data, $domain) {
+            if (! $domains->subdomainAvailable($data['subdomain'], $request->user()->id)) {
+                throw ValidationException::withMessages(['subdomain' => 'Subdomain sudah dipakai, coba nama lain.']);
+            }
 
-        try {
-            $order = $billing->createOrder($request->user(), $plan, $data['cycle'], $domain, $data['coupon'] ?? null);
-        } catch (\DomainException $e) {
-            throw ValidationException::withMessages(['coupon' => $e->getMessage()]);
-        }
+            $pending = $request->user()->orders()->where('type', 'new')->where('domain', $domain)
+                ->where('status', Order::STATUS_PENDING)->with('invoice')->latest()->first();
+            if ($pending) {
+                return redirect()->route('client.invoices.show', $pending->invoice)
+                    ->with('error', 'Anda sudah memesan subdomain ini. Selesaikan tagihan ini, atau minta admin membatalkannya kalau ingin ganti paket.');
+            }
 
-        return redirect()->route('client.invoices.show', $order->invoice)->with('success', 'Order dibuat. Silakan selesaikan pembayaran.');
+            try {
+                $order = $billing->createOrder($request->user(), $plan, $data['cycle'], $domain, $data['coupon'] ?? null);
+            } catch (\DomainException $e) {
+                throw ValidationException::withMessages(['coupon' => $e->getMessage()]);
+            }
+
+            return redirect()->route('client.invoices.show', $order->invoice)->with('success', 'Order dibuat. Silakan selesaikan pembayaran.');
+        });
     }
 }

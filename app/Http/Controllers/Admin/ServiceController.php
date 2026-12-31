@@ -38,7 +38,10 @@ class ServiceController extends Controller
             'provision' => $billing->provision($service),
             'suspend' => tap($driver->suspendAccount($service), fn () => $service->update(['status' => Service::STATUS_SUSPENDED])),
             'unsuspend' => tap($driver->unsuspendAccount($service), fn () => $service->update(['status' => Service::STATUS_ACTIVE])),
-            'terminate' => tap($driver->terminateAccount($service), fn () => $service->update(['status' => Service::STATUS_TERMINATED])),
+            'terminate' => tap($driver->terminateAccount($service), function () use ($service) {
+                $service->update(['status' => Service::STATUS_TERMINATED]);
+                $service->domains()->where('type', '!=', 'primary')->delete();
+            }),
         };
 
         return back()->with('success', "Aksi {$action} untuk {$service->domain} selesai.");
