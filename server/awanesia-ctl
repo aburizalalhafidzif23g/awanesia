@@ -48,6 +48,7 @@ FTP_PDB = '/etc/pure-ftpd/pureftpd.pdb'
 FTP_KBPS = '5120'
 MAX_EDIT = 1024 * 1024
 MAX_ZIP_ENTRIES = 20000
+SERVICES = ('lshttpd', 'mariadb', 'pure-ftpd', 'sanpanel-terminal')
 KEEP_DIRS = ('public_html', 'logs', 'tmp')
 
 USER_RE = re.compile(r'aw[a-z0-9]{1,14}\Z')
@@ -926,11 +927,14 @@ def usage(cfg, req):
     for line in run('ps', '-u', user, '-o', 'pcpu=,rss=', check=False).stdout.splitlines():
         c, r = line.split()
         cpu, rss, procs = cpu + float(c), rss + int(r), procs + 1
+    # is-active mencetak satu status per baris, urut sesuai argumen; kode keluar bukan 0 kalau ada yang mati.
+    states = run('systemctl', 'is-active', *SERVICES, check=False).stdout.split()
     with open('/proc/meminfo') as f:
         total = int(re.search(r'MemTotal:\s+(\d+)', f.read()).group(1))
     return {'disk_used_mb': round(int(du[0]) / 1024, 2) if du else 0,
             'cpu_percent': min(100, round(cpu / (os.cpu_count() or 1))),
-            'ram_percent': min(100, round(100 * rss / total)), 'processes': procs}
+            'ram_percent': min(100, round(100 * rss / total)), 'processes': procs,
+            'services': {n: s == 'active' for n, s in zip(SERVICES, states)}}
 
 
 ACTIONS = {f.__name__: f for f in (create_account, suspend_account, unsuspend_account, terminate_account,

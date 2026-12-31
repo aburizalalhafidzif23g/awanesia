@@ -20,7 +20,7 @@ class ServerDriverTest extends TestCase
 
     private string $body = '';
 
-    private array $reply = ['ok' => true, 'data' => ['ref' => 'srv-x', 'disk_used_mb' => 1.5, 'cpu_percent' => 2, 'ram_percent' => 3]];
+    private array $reply = ['ok' => true, 'data' => ['ref' => 'srv-x', 'disk_used_mb' => 1.5, 'cpu_percent' => 2, 'ram_percent' => 3, 'processes' => 4, 'services' => ['lshttpd' => true, 'mariadb' => false]]];
 
     protected function setUp(): void
     {
@@ -87,11 +87,13 @@ class ServerDriverTest extends TestCase
         $this->get("/panel/{$s->id}/domains")->assertInertia(fn ($p) => $p->where('domains.0.ssl', true)->where('domains.1.domain', 'tokoku.com')->where('domains.1.ssl', false));
     }
 
-    public function test_ringkasan_memakai_angka_server_dan_terminal_jujur_belum_tersedia(): void
+    public function test_ringkasan_memakai_angka_server_dan_terminal_membuka_web_terminal(): void
     {
         $s = $this->buy();
-        $this->actingAs($s->user)->get("/panel/{$s->id}")->assertInertia(fn ($p) => $p->where('usage.disk_used_mb', 1.5)->where('usage.cpu_percent', 2));
-        $this->postJson("/panel/{$s->id}/terminal", ['command' => 'ls'])->assertJson(['output' => 'Terminal di panel belum terhubung ke server.']);
+        $this->actingAs($s->user)->get("/panel/{$s->id}")->assertInertia(fn ($p) => $p->where('usage.disk_used_mb', 1.5)->where('usage.cpu_percent', 2)
+            ->where('usage.processes', 4)->where('usage.services.mariadb', false));
+        $this->get("/panel/{$s->id}/terminal")->assertInertia(fn ($p) => $p->where('external.url', 'https://term.awanesia.id')->where('external.username', 'awtoko'));
+        $this->postJson("/panel/{$s->id}/terminal", ['command' => 'ls'])->assertJson(['output' => 'Gunakan Web Terminal untuk menjalankan perintah.']);
     }
 
     public function test_database_ftp_dan_file_dikirim_ke_server(): void

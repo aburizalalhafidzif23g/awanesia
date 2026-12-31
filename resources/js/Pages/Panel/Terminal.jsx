@@ -1,8 +1,32 @@
 import { useEffect, useRef, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
 import PanelLayout from '@/Layouts/PanelLayout'
 import { http } from '@/lib/http'
+import { Card } from '@/Components/ui'
+import CopyField from '@/Components/CopyField'
 
-export default function Terminal({ service }) {
+export default function Terminal({ service, external }) {
+    return external ? <WebTerminal service={service} external={external} /> : <SimulatedTerminal service={service} />
+}
+
+function WebTerminal({ service, external }) {
+    return (
+        <PanelLayout service={service} title="Web Terminal">
+            <Card title="Masuk ke terminal server" subtitle="Terminal terbuka di tab baru. Login dengan akun hosting di bawah ini.">
+                <div className="grid gap-4 md:grid-cols-2">
+                    <CopyField label="Username Hosting" value={external.username} />
+                    <CopyField label="Password" value={external.password || '-'} secret />
+                </div>
+                <a href={external.url} target="_blank" rel="noreferrer" className="mt-5 inline-flex h-11 items-center gap-2 rounded-xl bg-indigo-600 px-5 text-sm font-bold text-white transition hover:bg-indigo-700">
+                    <ExternalLink className="h-4 w-4" /> Buka Web Terminal
+                </a>
+                <p className="mt-4 text-xs text-slate-500">Password tidak terlihat saat diketik atau ditempel. Itu normal.</p>
+            </Card>
+        </PanelLayout>
+    )
+}
+
+function SimulatedTerminal({ service }) {
     const [lines, setLines] = useState([{ type: 'out', text: `Terhubung ke ${service.domain} sebagai ${service.username}. Ketik 'help' untuk daftar perintah.` }])
     const [cwd, setCwd] = useState('')
     const [input, setInput] = useState('')

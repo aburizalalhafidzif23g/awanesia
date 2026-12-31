@@ -12,7 +12,12 @@ class TerminalController extends PanelController
 {
     public function show(Service $service): Response
     {
-        return $this->page('Terminal', $service);
+        // Server sungguhan: buka Web Terminal (ttyd), login dengan akun Linux pelanggan.
+        return $this->page('Terminal', $service, ['external' => $service->driver === 'server' ? [
+            'url' => config('awanesia.terminal_url') ?: 'https://term.'.config('awanesia.domain'),
+            'username' => $service->username,
+            'password' => $service->password,
+        ] : null]);
     }
 
     public function run(Request $request, Service $service): JsonResponse

@@ -24,7 +24,7 @@ interface ProvisioningDriver
 
     public function terminateAccount(Service $service): void;
 
-    /** @return array{disk_used_mb: float, disk_limit_mb: int, cpu_percent: int, ram_percent: int, ip: string} */
+    /** @return array{disk_used_mb: float, disk_limit_mb: int, cpu_percent: int, ram_percent: int, ip: string, processes: ?int, services: array<string, bool>} processes null / services kosong = tidak tersedia */
     public function usage(Service $service): array;
 
     // ---- file manager ----

@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Process;
  * Panel berjalan sebagai `nobody`, jadi semua operasi root lewat script
  * server/awanesia-ctl (sudo tanpa argumen, perintah JSON lewat stdin).
  *
- * Backup dan terminal di panel belum tersambung: menolak dengan pesan jelas, bukan simulasi.
+ * Backup belum tersambung: menolak dengan pesan jelas, bukan simulasi. Terminal memakai
+ * Web Terminal (ttyd) dari Tahap 1.1, jadi perintah tidak pernah lewat panel.
  */
 class ServerDriver implements ProvisioningDriver
 {
@@ -63,6 +64,8 @@ class ServerDriver implements ProvisioningDriver
             'cpu_percent' => $u['cpu_percent'],
             'ram_percent' => $u['ram_percent'],
             'ip' => '', // server di belakang Cloudflare Tunnel, tidak punya IP publik
+            'processes' => $u['processes'],
+            'services' => $u['services'],
         ];
     }
 
@@ -200,7 +203,7 @@ class ServerDriver implements ProvisioningDriver
 
     public function runCommand(Service $service, string $command, string $cwd): array
     {
-        $this->notYet('Terminal di panel');
+        throw new ProvisioningException('Gunakan Web Terminal untuk menjalankan perintah.');
     }
 
     // ================= helper =================

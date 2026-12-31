@@ -5,6 +5,8 @@ import { Card } from '@/Components/ui'
 import CopyField from '@/Components/CopyField'
 import { fmtDate } from '@/lib/format'
 
+const SERVICE_NAMES = { lshttpd: 'Web server', mariadb: 'Database', 'pure-ftpd': 'FTP', 'sanpanel-terminal': 'Web Terminal' }
+
 export default function Overview({ service, usage, counts, credentials }) {
     const diskPct = Math.max(1, Math.round((usage.disk_used_mb / usage.disk_limit_mb) * 100))
     const live = [
@@ -46,7 +48,22 @@ export default function Overview({ service, usage, counts, credentials }) {
                         </div>
                     ))}
                 </div>
+                {usage.processes !== null && <p className="mt-4 text-sm text-slate-500">Proses berjalan di akun ini: <span className="font-semibold text-slate-900">{usage.processes}</span></p>}
             </Card>
+            {Object.keys(usage.services).length > 0 && (
+                <Card title="Status layanan server">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {Object.entries(usage.services).map(([name, active]) => (
+                            <div key={name} className="flex items-center justify-between rounded-2xl bg-slate-50 px-4 py-3 text-sm">
+                                <span className="font-semibold text-slate-700">{SERVICE_NAMES[name] ?? name}</span>
+                                <span className={`flex items-center gap-1.5 text-xs font-bold ${active ? 'text-emerald-700' : 'text-rose-600'}`}>
+                                    <span className={`h-2 w-2 rounded-full ${active ? 'bg-emerald-500' : 'bg-rose-500'}`} /> {active ? 'Aktif' : 'Mati'}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                </Card>
+            )}
             <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
                 {tiles.map(([l, n, Icon, href]) => (
                     <Link key={l} href={href} className="group rounded-2xl border border-slate-200 bg-white p-5 text-left transition hover:-translate-y-1 hover:border-indigo-200 hover:shadow-lg">
